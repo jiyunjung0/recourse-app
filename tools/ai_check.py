@@ -27,12 +27,14 @@ from server import compare, providers  # noqa: E402
 OUT = ROOT / 'ai_check_result'
 # Gemini API 무료 요금제에서 쓸 수 있는 모델 (2026-12-01 가격 문서에서 확인)
 GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-4-hydrogen']      # 첫 번째가 앱의 기본값
+# Claude: Haiku는 앱의 기본값(저가), Sonnet은 더 비싼 대신 더 나을 수 있는지 비교한다 (둘 다 유료)
+CLAUDE_MODELS = ['claude-haiku-5-5', 'claude-sonnet-5-5']
 # 무료 요청 한도에 걸리지 않게 자료 사이에 쉬는 시간(초). 응답 시간에는 넣지 않는다
 PAUSE = {'Google': 8}
 # Hugging Face Inference Providers에서 부를 수 있는 한국어 가능 공개 모델 (2026-11-30 공개 목록에서 확인)
 HF_MODELS = ['Qwen/Qwen3.5-9B', 'google/gemma-4-26B-A4B-it', 'google/gemma-3-27b-it']
 FAILED = '''  호출에 실패했습니다. 바로 위 줄을 보세요.
-  - ReadTimeout: 제한 시간 안에 답이 오지 않았습니다. 키가 틀렸다는 뜻이 아닙니다.
+  - ReadTimeout 또는 503: 제한 시간 안에 답이 오지 않았거나 서비스가 혼잡합니다. 키가 틀렸다는 뜻이 아닙니다. 잠시 뒤에 다시 시도합니다.
   - 응답 코드: 400·401·403 키나 요청 오류, 402 크레딧 없음, 404 모델 없음, 429 요청 한도 초과.'''
 
 
@@ -68,7 +70,7 @@ def make_backends(gemini_key, hf_key, claude_key):
     if claude_key:
         import anthropic
         client = anthropic.Anthropic(api_key=claude_key, timeout=providers.CLAUDE_TIMEOUT, max_retries=0)
-        out.append(providers.ClaudeBackend(client=client))
+        out += [providers.ClaudeBackend(model, client=client) for model in CLAUDE_MODELS]
     return out
 
 

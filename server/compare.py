@@ -29,6 +29,14 @@ MATERIALS = [
 해당 과정은 세포질에서 일어나며 산소가 없어도 진행된다.
 TCA 회로는 미토콘드리아의 기질에서 일어난다.
 산화적 인산화는 미토콘드리아 내막에서 일어나며 가장 많은 ATP를 만든다."""),
+    ('Interaction Design', 'concept', """Interaction design is about designing interactive products to support the way people communicate and interact in their everyday and working lives.
+The process of interaction design involves four basic activities: establishing requirements, designing alternatives, prototyping, and evaluating.
+Usability goals include being effective to use, efficient to use, safe to use, having good utility, easy to learn and easy to remember.
+A conceptual model is a high-level description of how a system is organized and operates.
+Affordance refers to an attribute of an object that allows people to know how to use it.
+Feedback means sending back information about what action has been done and what has been accomplished.
+Prototypes can be low-fidelity, such as paper sketches, or high-fidelity, such as working software.
+Low-fidelity prototypes are cheap and quick to produce, so designers can explore many ideas early."""),
     ('논리학', 'argument', """어떤 추론이 타당하다는 것은 전제가 모두 참일 때 결론이 거짓일 수 없다는 뜻이다.
 건전한 추론은 타당하면서 전제가 모두 실제로 참인 추론이다.
 따라서 타당한 추론이라도 전제 가운데 하나가 거짓이면 건전하지 않다.

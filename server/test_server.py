@@ -159,6 +159,72 @@ class MeaningTest(unittest.TestCase):
         self.assertGreaterEqual(result['caught'], 17)
         self.assertGreaterEqual(result['kept'], 20)
 
+    def test_action_noun_from_another_sentence_is_not_a_mix(self):
+        doc = ['해당 과정은 세포질에서 일어나며 산소가 없어도 진행된다.', 'TCA 회로는 미토콘드리아의 기질에서 일어난다.']
+        self.assertIsNone(meaning.check_words('TCA 회로는 미토콘드리아 기질에서 진행된다.', doc, 2)[0])
+        # 사실을 나타내는 낱말(세포질)을 다른 문장에서 가져오면 여전히 거른다
+        self.assertEqual(meaning.check_words('TCA 회로는 세포질에서 일어난다.', doc, 2)[0], '다른 문장의 낱말을 섞음')
+
+    def test_opposite_direction_is_caught_even_when_both_words_appear(self):
+        source = '한계효용이 0보다 크면 소비를 늘릴 때 총효용은 계속 증가한다.'
+        self.assertTrue(meaning.reversed_direction('한계효용이 0보다 크면 소비를 늘릴 때 총효용은 감소한다.', source))
+        self.assertFalse(meaning.reversed_direction('소비를 늘리면 총효용도 증가한다.', source))
+
+    EN = ['Interaction design is about designing interactive products to support the way people communicate and interact in their everyday and working lives.',
+          'A conceptual model is a high-level description of how a system is organized and operates.',
+          'Affordance refers to an attribute of an object that allows people to know how to use it.',
+          'The error rate does not increase when the sample size is larger.']
+
+    def english(self, text, refs):
+        value, reason = verify.check_point(self.EN, {'text': text, 'refs': refs})
+        return None if not value.get('verbatim') else reason
+
+    def test_english_paraphrase_passes_and_changes_are_caught(self):
+        self.assertIsNone(self.english('Interaction design focuses on designing products that support how people communicate and interact in daily and work life.', [1]))
+        self.assertIsNone(self.english('A conceptual model describes at a high level how a system is organized and how it works.', [2]))
+        self.assertIsNone(self.english('An affordance is a property of an object that tells people how to use it.', [3]))
+        for text, refs, reason in [
+                ('Affordance was introduced by Donald Norman.', [3], '근거 문장에 없는 이름이나 용어'),
+                ('A conceptual model is a low-level description of how a system is organized.', [2], '늘고 줄기 같은 방향이 원문과 반대'),
+                ('The error rate increases when the sample size is larger.', [4], '긍정과 부정이 원문과 다름'),
+                ('Affordance refers to a property of an object, described in 1988.', [3], '원문에 없는 숫자'),
+                ('The error rate does not increase when the sample size is twice as large.', [4], '원문에 없는 수량 표현'),
+                ('개념 모델은 시스템이 어떻게 구성되는지 높은 수준에서 설명한 것이다.', [2], '원문과 다른 언어')]:
+            self.assertEqual(self.english(text, refs), reason, text)
+
+    def test_english_sentences_still_make_blanks_and_korean_is_unchanged(self):
+        self.assertEqual(verify.check_quiz(self.EN, {'sentence_no': 2, 'answer': 'conceptual model'})[1], None)
+        self.assertFalse(meaning.is_english('한계효용은 추가 만족이다. utility 개념'))
+        self.assertTrue(meaning.is_english(self.EN[0]))
+
+    def test_english_title_and_question_are_checked_with_english_rules(self):
+        notes, _ = verify.check_notes(self.EN, [{'title': 'Conceptual model and affordance', 'points': [point(self.EN[1], 2)]}], 3)
+        self.assertEqual(notes[0]['title'], 'Conceptual model and affordance')
+        notes, _ = verify.check_notes(self.EN, [{'title': 'Ideas from Donald Norman', 'points': [point(self.EN[1], 2)]}], 3)
+        self.assertEqual(notes[0]['title'], '')
+        items = [point(self.EN[1], 2), point(self.EN[2], 3)]
+        essays, rejected = verify.check_essays(self.EN, [{'type': 'explain', 'question': 'Explain how a conceptual model describes a system.', 'items': items}], 3)
+        self.assertEqual((len(essays), rejected), (1, []))
+        essays, _ = verify.check_essays(self.EN, [{'type': 'explain', 'question': 'Explain what Norman said about affordance.', 'items': items}], 3)
+        self.assertEqual(essays, [])
+
+    def test_english_title_case_is_allowed_but_new_acronyms_are_not(self):
+        for title, expected in [('Conceptual Model And System', 'Conceptual Model And System'), ('Interaction Design Basics', 'Interaction Design Basics'),
+                                ('Principles of HCI', ''), ('Ideas From Donald Norman', '')]:
+            notes, _ = verify.check_notes(self.EN, [{'title': title, 'points': [point(self.EN[1], 2)]}], 3)
+            self.assertEqual(notes[0]['title'], expected, title)
+
+    def test_english_answer_does_not_swallow_the_period(self):
+        sentence = 'Interaction design is about designing products to support how people communicate.'
+        answers = [q['answer'] for q in verify.kiwi_course([sentence])['quiz']]
+        self.assertTrue(answers and not any(a.endswith('.') for a in answers), answers)
+
+    def test_kiwi_blanks_skip_words_that_fill_the_whole_unit(self):
+        doc = [f'추론은 {x}를 다룬다.' for x in ['전제', '결론', '타당성', '건전성', '귀납법', '연역법']]
+        answers = [q['answer'] for q in verify.kiwi_course(doc)['quiz']]
+        self.assertNotIn('추론', answers)
+        self.assertTrue(answers)
+
     def test_quantities(self):
         self.assertEqual(meaning.quantities('표본을 4배 늘리면 절반'), {('4', '배'), ('절반', '')})
         self.assertIn(('2', '배'), meaning.quantities('두 배로 늘어난다'))
@@ -406,7 +472,7 @@ class LongMaterialTest(unittest.TestCase):
 
     def test_prompt_states_the_limits_once(self):
         system = generator.build_messages(S, 'fact', '한국사')[0]['content']
-        for wanted in ('3개까지의 묶음', '): 2개까지.', '정답을 20개까지'):
+        for wanted in ('3개까지의 묶음', '): 2개까지.', '정답을 20개까지', '핵심 개념이나 논증마다 하나', '명사나 명사구여야'):
             self.assertIn(wanted, system)
         self.assertNotIn('_limit', system)
 

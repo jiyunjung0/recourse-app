@@ -16,7 +16,7 @@ NAME_TAGS = {'NNP', 'SL'}
 # 빈칸 정답으로 삼기에는 너무 일반적인 말
 COMMON_WORDS = {
     '것', '수', '때', '등', '위해', '통해', '대한', '경우', '이유', '내용', '정도', '사람', '문제', '방법', '결과',
-    '부분', '다음', '처음', '자신', '필요', '사용', '이상', '이하', '중요', '설명', '의미', '관련', '대표', '당시'
+    '부분', '가운데', '다음', '처음', '자신', '필요', '사용', '이상', '이하', '중요', '설명', '의미', '관련', '대표', '당시'
 }
 
 
@@ -57,6 +57,19 @@ def nouns(text):
     return out
 
 
+def action_nouns(text):
+    """
+    "진행되다", "설치하다"처럼 바로 뒤에 동사를 만드는 말(하·되)이 붙은 명사. 풀어 쓸 때 흔히 바뀌는 동작 낱말이다.
+    """
+    out = set()
+    toks = tokens(text)
+    for current, following in zip(toks, toks[1:]):
+        if (current.tag.split('-')[0] in NOUN_TAGS and following.tag.split('-')[0] in ('XSV', 'XSA')
+                and current.start + current.len == following.start):
+            out.add(current.form)
+    return out
+
+
 def strip_particles(phrase):
     """끝에 붙은 조사(J...)를 뗀다."""
     text = str(phrase).strip()
@@ -93,7 +106,7 @@ def noun_chunks(sentence):
 
     out = []
     for chunk in chunks:
-        word = sentence[chunk['start']:chunk['end']]
+        word = sentence[chunk['start']:chunk['end']].rstrip('.,;:!?')      # 영어는 문장 끝 마침표가 낱말에 붙어 분석된다
         tags = chunk['tags']
         if len(word) < 2 or word in COMMON_WORDS:
             continue

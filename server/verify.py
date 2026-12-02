@@ -120,6 +120,9 @@ def check_statement(text, sentences, refs):
     """
     sources = [sentences[i - 1] for i in refs]
     joined = ' '.join(sources)
+    # 영어 원문을 한국어로 풀어 쓰면 숫자 말고는 확인할 수 없어서 원문으로 바꾼다 (반대도 같다)
+    if meaning.is_english(joined) != meaning.is_english(text):
+        return '원문과 다른 언어', []
     known = set(numbers_in(joined))
     if any(n not in known for n in numbers_in(text)):
         return '원문에 없는 숫자', []
@@ -187,10 +190,12 @@ def _points(sentences, values, limit, rejected):
     return out
 
 
-def _outside(text, document):
+def _outside(text, document, titled=False):
     """제목이나 질문에 자료에 없는 숫자나 이름이 있는가."""
     if any(n not in set(numbers_in(document)) for n in numbers_in(text)):
         return '원문에 없는 숫자'
+    if meaning.is_english(document):
+        return meaning.outside_en(text, document, titled) if meaning.is_english(text) else None
     flat = nlp.squash(document)
     if any(tag in nlp.NAME_TAGS and nlp.squash(form) not in flat for form, tag in nlp.nouns(text)):
         return '원문에 없는 이름이나 용어'
@@ -209,7 +214,7 @@ def check_notes(sentences, value, limit):
             continue
         used.update(p['text'] for p in points)
         title = _clean(block.get('title'))
-        if len(title) > MAX_TITLE_LENGTH or _outside(title, document):
+        if len(title) > MAX_TITLE_LENGTH or _outside(title, document, titled=True):
             title = ''
         out.append({'title': title, 'points': points})
     return out, rejected
@@ -323,6 +328,12 @@ def verify(sentences, generated):
     }
 
 
+def _too_common(word, sentences):
+    """자료 문장의 3분의 1이 넘게 나오는 낱말은 주제어라서 빈칸으로 내도 답이 뻔하다."""
+    count = sum(word in s for s in sentences)
+    return count > 3 and count > len(sentences) * 0.35
+
+
 def kiwi_course(sentences):
     """AI 없이 Kiwi만으로 만든다: 읽을거리는 원문 문장 그대로, 빈칸은 문장마다 대표 명사 하나."""
     body = [s for s in sentences if not is_heading(s)]
@@ -335,7 +346,7 @@ def kiwi_course(sentences):
         candidates = []
         for word, _, _ in nlp.noun_chunks(sentence):
             item, _reason = _quiz_from(sentence, word)
-            if item:
+            if item and not _too_common(word, sentences):
                 candidates.append(item)
         if candidates:
             # 같은 낱말만 거듭 묻지 않도록, 덜 쓴 정답을 먼저 고른다 (같으면 점수 순서 유지)

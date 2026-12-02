@@ -68,11 +68,13 @@ def _directions(text):
 
 
 def reversed_direction(headline, source):
-    """읽을거리에는 있고 원문에는 없는 방향이, 원문에서는 반대쪽으로만 나올 때 True"""
+    """
+    글에는 있고 원문에는 없는 방향이, 원문에서는 반대쪽으로만 나올 때 True.
+    글에 두 방향이 함께 있어도("늘릴 때 ... 감소한다") 원문에 없는 쪽을 말하면 걸러낸다.
+    """
     claimed, stated = _directions(headline), _directions(source)
     for axis, side in claimed:
-        opposite = (axis, 1 - side)
-        if (axis, side) not in stated and opposite in stated and opposite not in claimed:
+        if (axis, side) not in stated and (axis, 1 - side) in stated:
             return True
     return False
 
@@ -120,9 +122,12 @@ def context_of(sentences, number):
 def check_words(headline, sentences, number):
     """(버리는 이유 또는 None, 원문 어디에도 없는 낱말 목록). number는 근거 문장 번호 하나 또는 여러 개."""
     numbers = number if isinstance(number, list) else [number]
+    if is_english(' '.join(sentences[n - 1] for n in numbers)):
+        return _check_words_en(headline, sentences, numbers)
     context = nlp.squash(' '.join(context_of(sentences, n) for n in numbers))
     document = nlp.squash(' '.join(sentences))
     found = nlp.nouns(headline)
+    actions = nlp.action_nouns(headline)
     new_words = []
     for form, tag in found:
         word = nlp.squash(form)
@@ -133,7 +138,8 @@ def check_words(headline, sentences, number):
             return '원문 낱말에 뜻을 바꾸는 접두사가 붙음', new_words
         if tag in nlp.NAME_TAGS:
             return '근거 문장에 없는 이름이나 용어', new_words
-        if word in document:
+        # 동작을 나타내는 말("진행", "설치")은 풀어 쓰면 달라지므로, 다른 문장에 있어도 섞은 것으로 보지 않는다
+        if word in document and form not in actions:
             return '다른 문장의 낱말을 섞음', new_words
         new_words.append(form)
     if found and len(new_words) * 2 > len(found):
@@ -141,8 +147,128 @@ def check_words(headline, sentences, number):
     return None, new_words
 
 
+
+# ---------- 영어 자료 ----------
+# 영어 원문은 Kiwi(한국어 분석기)로 부정과 낱말을 가려낼 수 없다. 숫자, 부정, 늘고 주는 방향, 이름, 낱말의 출처를 따로 본다.
+_HANGUL = re.compile(r'[가-힣]')
+_LETTER = re.compile(r'[A-Za-z가-힣]')
+
+
+def is_english(text):
+    """글자 가운데 한글이 10% 미만이면 영어 글로 본다."""
+    letters = _LETTER.findall(str(text))
+    return len(letters) >= 8 and len(_HANGUL.findall(str(text))) / len(letters) < 0.1
+
+
+_EN_NEGATION = re.compile(r"\b(not|no|never|cannot|without|neither|nor|none|nothing|hardly|unable)\b|n't\b", re.I)
+_EN_PAIRS = [
+    ({'increase', 'increases', 'increased', 'increasing', 'rise', 'rises', 'rising', 'grow', 'grows', 'growing', 'higher', 'greater',
+      'more', 'larger', 'bigger', 'faster', 'maximize', 'maximise', 'maximum', 'maximal', 'positive', 'upward', 'before', 'earlier'},
+     {'decrease', 'decreases', 'decreased', 'decreasing', 'fall', 'falls', 'falling', 'drop', 'drops', 'shrink', 'lower', 'fewer', 'less',
+      'smaller', 'slower', 'minimize', 'minimise', 'minimum', 'minimal', 'negative', 'downward', 'after', 'later'}),
+    ({'high', 'strong', 'stronger', 'fast', 'large', 'many', 'long', 'open', 'direct', 'internal', 'static', 'simple', 'supervised'},
+     {'low', 'weak', 'weaker', 'slow', 'small', 'few', 'short', 'closed', 'indirect', 'external', 'dynamic', 'complex', 'unsupervised'}),
+]
+_EN_QUANT = {'twice', 'double', 'doubled', 'half', 'triple', 'tripled', 'thrice', 'two', 'three', 'four', 'five', 'six', 'seven',
+             'eight', 'nine', 'ten', 'hundred', 'thousand', 'million', 'billion', 'percent'}
+_EN_STOP = set('the a an of to in on at for and or but is are was were be been being it its this that these those with by as from into '
+               'than then so such can may might will would should could also which who whom whose what when where how why have has had '
+               'their there they them each other any all some more most very about over under between within using used uses use'.split())
+_EN_SUFFIXES = ('ization', 'isation', 'ational', 'ations', 'ation', 'ness', 'ments', 'ment', 'ities', 'ity', 'ing', 'ied', 'ies',
+                'ed', 'es', 'ly', 'al', 's')
+
+
+def _en_words(text):
+    return re.findall(r"[A-Za-z][A-Za-z\-']*", str(text))
+
+
+def _en_stem(word):
+    word = word.lower().strip("-'")
+    for suffix in _EN_SUFFIXES:
+        if word.endswith(suffix) and len(word) - len(suffix) >= 4:
+            return word[:-len(suffix)]
+    return word
+
+
+def _same_stem(a, b):
+    return a == b or (min(len(a), len(b)) >= 5 and (a.startswith(b) or b.startswith(a)))
+
+
+def _en_sides(text):
+    words = {w.lower() for w in re.findall(r'[A-Za-z]+', str(text))}      # "high-level"은 high와 level로 나눠 본다
+    return {(i, side) for i, pair in enumerate(_EN_PAIRS) for side in (0, 1) if words & pair[side]}
+
+
+def outside_en(text, document, titled=False):
+    """
+    영어 제목이나 질문에, 자료에 없는 이름(문장 첫 낱말이 아닌 대문자 낱말, 약어)이 있는가.
+    titled: 제목은 낱말마다 대문자로 쓰기도 해서 대문자 여부를 보지 않는다. 대신 약어가 자료에 있어야 하고,
+            핵심 낱말(4글자 이상)의 절반 이상이 자료에 있어야 한다.
+    """
+    known = {w.lower() for w in _en_words(document)}
+    stems = {_en_stem(w) for w in _en_words(document)}
+
+    def in_document(word):
+        return word.lower() in known or any(_same_stem(_en_stem(word), s) for s in stems)
+
+    words = _en_words(text)
+    if titled:
+        if any(len(w) >= 2 and w.isupper() and not in_document(w) for w in words):
+            return '원문에 없는 이름이나 용어'
+        content = [w for w in words if len(w) >= 4 and w.lower() not in _EN_STOP]
+        if content and sum(in_document(w) for w in content) * 2 < len(content):
+            return '원문에 없는 이름이나 용어'
+        return None
+    for word in words[1:]:
+        if (word[0].isupper() or (len(word) >= 2 and word.isupper())) and not in_document(word):
+            return '원문에 없는 이름이나 용어'
+    return None
+
+
+def _check_meaning_en(text, sources):
+    negated = bool(_EN_NEGATION.search(text))
+    stated = [bool(_EN_NEGATION.search(s)) for s in sources]
+    if (negated and not any(stated)) or (not negated and all(stated)):
+        return '긍정과 부정이 원문과 다름'
+    claimed, known = _en_sides(text), _en_sides(' '.join(sources))
+    if any((axis, side) not in known and (axis, 1 - side) in known for axis, side in claimed):
+        return '늘고 줄기 같은 방향이 원문과 반대'
+    words = {w.lower() for w in _en_words(text)} & _EN_QUANT
+    if words - {w.lower() for w in _en_words(' '.join(sources))}:
+        return '원문에 없는 수량 표현'
+    return None
+
+
+def _check_words_en(text, sentences, numbers):
+    context = ' '.join(context_of(sentences, n) for n in numbers)
+    document = ' '.join(sentences)
+    context_words = {w.lower() for w in _en_words(context)}
+    context_stems = {_en_stem(w) for w in _en_words(context)}
+    document_stems = {_en_stem(w) for w in _en_words(document)}
+
+    def in_context(word):
+        return word.lower() in context_words or any(_same_stem(_en_stem(word), s) for s in context_stems)
+
+    words = _en_words(text)
+    # 문장 첫 낱말을 뺀 대문자 낱말(이름, 약어)이 근거에 없으면 지어낸 이름일 위험이 크다
+    for word in words[1:]:
+        if (word[0].isupper() or (len(word) >= 2 and word.isupper())) and not in_context(word):
+            return '근거 문장에 없는 이름이나 용어', []
+    content = [w for w in words if len(w) >= 4 and w.lower() not in _EN_STOP]
+    new = [w for w in content if not in_context(w)]
+    for word in new:
+        stem = _en_stem(word)
+        if len(stem) >= 5 and any(_same_stem(stem, s) for s in document_stems):
+            return '다른 문장의 낱말을 섞음', []
+    if content and len(new) * 2 > len(content):
+        return '원문에 없는 낱말이 너무 많음', new
+    return None, new
+
+
 def check_meaning_of(headline, sources):
     """AI가 쓴 문장이 근거 문장들과 어긋나 보이면 이유를 돌려준다."""
+    if is_english(' '.join(sources)):
+        return _check_meaning_en(headline, sources)
     negated = has_negation(headline)
     stated = [has_negation(s) for s in sources]
     # 근거에 없는 부정이 생겼거나, 근거가 모두 부정인데 부정이 사라진 경우

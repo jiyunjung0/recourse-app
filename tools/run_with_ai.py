@@ -21,7 +21,7 @@ from server.app import create_app_from_env  # noqa: E402
 PORT = 8790
 
 
-def environment(gemini_key, claude_key, claude_first=False):
+def environment(gemini_key, claude_key, claude_first=False, claude_model=''):
     """서버에 넘길 설정. 이 프로세스 안에서만 쓰고 환경 변수에는 넣지 않는다."""
     env = {'OPEN_ACCESS': '1'}
     if gemini_key:
@@ -30,12 +30,15 @@ def environment(gemini_key, claude_key, claude_first=False):
         env['ANTHROPIC_API_KEY'] = claude_key
     if claude_first:
         env['LLM_ORDER'] = 'claude,gemini'
+    if claude_model:
+        env['CLAUDE_MODEL'] = claude_model
     return env
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='실제 AI를 붙인 앱을 이 컴퓨터에서 켠다')
     parser.add_argument('--claude-first', action='store_true', help='Claude를 먼저 쓴다 (유료)')
+    parser.add_argument('--claude-model', default='', help='예: claude-sonnet-5-5 (기본은 claude-haiku-5-5)')
     parser.add_argument('--port', type=int, default=PORT)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.ERROR, format='  %(message)s')
@@ -45,7 +48,7 @@ def main(argv=None):
         print('키가 없어 끝냅니다.')
         return
     import uvicorn
-    app = create_app_from_env(environment(gemini_key, claude_key, args.claude_first))
+    app = create_app_from_env(environment(gemini_key, claude_key, args.claude_first, args.claude_model))
     print(f'\n켰습니다. 브라우저에서 http://localhost:{args.port} 을 여세요. 끄려면 Ctrl+C 를 누릅니다.')
     uvicorn.run(app, host='127.0.0.1', port=args.port, log_level='warning')
 
