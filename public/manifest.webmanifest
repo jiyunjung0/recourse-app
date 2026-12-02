@@ -1,0 +1,17 @@
+{
+  "name": "리코스 복습 코스",
+  "short_name": "리코스",
+  "description": "목표일과 자료를 넣으면 복습 코스를 만드는 앱",
+  "lang": "ko",
+  "start_url": "index.html?src=pwa",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#fafafc",
+  "theme_color": "#fafafc",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

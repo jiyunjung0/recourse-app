@@ -1,0 +1,385 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#fafafc">
+    <meta name="robots" content="noindex">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="리코스">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <title>리코스 복습 코스</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+    <link href="re-ad-app.css" rel="stylesheet">
+</head>
+<body class="app" data-view="today">
+    <header class="app-top">
+        <span class="app-logo"><img class="app-mark mascot" src="icons/cosmo.svg" alt="" width="32" height="32"><span><b>re</b>course</span></span>
+        <span class="app-top-side">
+            <button type="button" class="app-install" data-install hidden>앱 설치</button>
+            <span class="app-date" id="appDate"></span>
+        </span>
+    </header>
+
+    <main class="app-main">
+        <!-- 오늘: 지금 할 일 하나를 맨 위에 -->
+        <section class="view active" id="view-today">
+            <h1 class="app-h1" id="todayTitle">복습 코스를 불러오는 중</h1>
+            <p class="notice" id="todayNotice" role="status" hidden></p>
+            <div class="warn-card" id="inAppBox" hidden>
+                <strong id="inAppTitle">앱 안의 브라우저로 열려 있습니다</strong>
+                <p>여기서 만든 코스는 Chrome·Safari와 따로 저장됩니다. 메뉴에서 "다른 브라우저로 열기"를 선택한 뒤 코스를 만드는 것이 안전합니다.</p>
+            </div>
+            <div class="sample-bar" id="sampleBar" hidden>
+                <p>샘플 코스를 체험하는 중입니다. 내 코스를 만들면 샘플은 지워집니다.</p>
+                <button type="button" class="btn ghost small" id="sampleRemove">샘플 지우기</button>
+            </div>
+            <div class="week" id="weekStrip" role="group" aria-label="앞으로 7일 복습 일정" hidden></div>
+            <div class="progress-card" id="progressCard" hidden></div>
+            <div id="feed"></div>
+            <div id="dueBox" hidden>
+                <h2 class="group-label">오늘 이어서 할 복습</h2>
+                <div class="list" id="dueList"></div>
+            </div>
+            <div id="otherBox" hidden>
+                <h2 class="group-label">다른 단원·코스</h2>
+                <div class="list" id="otherList"></div>
+            </div>
+            <div id="pastBox" hidden>
+                <h2 class="group-label">지난 코스</h2>
+                <div class="list" id="pastList"></div>
+            </div>
+            <div class="empty" id="emptyToday" hidden>
+                <img class="empty-mascot mascot" src="icons/cosmo.svg" alt="" width="76" height="76">
+                <p class="empty-title">공부한 내용을 시험일까지 문제로 복습합니다</p>
+                <ol class="how">
+                    <li><strong>시험일과 공부한 자료 넣기</strong><span>이미 공부한 강의 노트를 붙여넣거나 PDF를 불러옵니다.</span></li>
+                    <li><strong>복습 날짜 받기</strong><span>남은 기간에 맞춰 복습일 2~5번을 잡습니다.</span></li>
+                    <li><strong>문제로 복습하기</strong><span>복습일에 문제를 먼저 풀고, 틀린 부분만 다시 봅니다. AI로 만들면 서술형도 나옵니다.</span></li>
+                </ol>
+                <button type="button" class="btn block" id="startBtn">내 코스 만들기</button>
+                <button type="button" class="btn ghost block" id="sampleBtn">샘플로 먼저 체험하기</button>
+                <p class="note">가입 없이 씁니다. 코스는 이 기기의 브라우저에 저장됩니다.</p>
+            </div>
+        </section>
+
+        <!-- 일정 -->
+        <section class="view" id="view-materials">
+            <h1 class="app-h1">복습 일정</h1>
+            <div class="empty" id="scheduleEmpty" hidden>
+                <svg class="empty-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 5.5h13A1.5 1.5 0 0 1 20 7v11.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5V7a1.5 1.5 0 0 1 1.5-1.5zM4 10h16M8.5 3.5v4M15.5 3.5v4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <p class="empty-title">아직 잡힌 복습이 없습니다</p>
+                <p class="empty-text">코스를 만들면 복습 날짜와 목표일이 달력에 표시됩니다.</p>
+                <button type="button" class="btn block" data-add>내 코스 만들기</button>
+            </div>
+            <div id="scheduleBody">
+            <div class="calendar">
+                <h2 class="cal-title" id="calTitle"></h2>
+                <div class="cal-week" aria-hidden="true"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
+                <div class="cal-grid" id="calGrid"></div>
+                <ul class="cal-legend">
+                    <li><i class="plan"></i>복습</li>
+                    <li><i class="ok"></i>완료</li>
+                    <li><i class="miss"></i>놓침</li>
+                    <li><b>목표</b>목표일</li>
+                </ul>
+            </div>
+            <div class="day-head">
+                <h2 class="group-label" id="dayTitle" aria-live="polite"></h2>
+                <button type="button" class="text-btn" id="calToday" hidden>오늘로</button>
+            </div>
+            <ul class="day-list" id="dayList"></ul>
+            <h2 class="group-label">내 코스</h2>
+            <div id="materialList"></div>
+            <p class="note">목표일까지 남은 기간에 맞춰 초반에는 촘촘하게 잡고, 마지막 복습은 목표일 전날에 둡니다.</p>
+            </div>
+        </section>
+
+        <!-- 코스 상세 -->
+        <section class="view" id="view-course">
+            <div class="screen-bar">
+                <button type="button" class="icon-btn" id="cBack" aria-label="뒤로">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <p class="screen-title">코스</p>
+            </div>
+            <div id="courseBody"></div>
+        </section>
+
+        <!-- 연습 -->
+        <section class="view" id="view-practice">
+            <h1 class="app-h1">문제 연습</h1>
+
+            <div class="empty" id="pEmpty" hidden>
+                <svg class="empty-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19l-4 1zM14 7l3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <p class="empty-title">연습할 문제가 아직 없습니다</p>
+                <p class="empty-text">코스를 만들면 자료에서 나온 문제를 일정과 상관없이 연습할 수 있습니다.</p>
+                <button type="button" class="btn block" data-add>내 코스 만들기</button>
+            </div>
+
+            <div id="pSetup">
+                <div class="card" id="pStats" hidden></div>
+                <fieldset class="field">
+                    <legend>영역 <small>연습할 자료</small></legend>
+                    <div class="seg" id="pArea"></div>
+                </fieldset>
+                <fieldset class="field">
+                    <legend>분량 <small>한 번에 몇 문제</small></legend>
+                    <div class="seg seg3" id="pAmount">
+                        <label><input type="radio" name="pAmt" value="5"><span>5문제</span></label>
+                        <label><input type="radio" name="pAmt" value="10" checked><span>10문제</span></label>
+                        <label><input type="radio" name="pAmt" value="15"><span>15문제</span></label>
+                    </div>
+                </fieldset>
+                <p class="note" id="pPoolNote"></p>
+                <button type="button" class="btn block" id="pStart">연습 시작</button>
+            </div>
+
+            <div id="pRun" hidden>
+                <div class="p-progress"><span id="pBar"></span></div>
+                <p class="p-count" id="pCount"></p>
+                <div class="p-card" id="pCard">
+                    <p class="p-q" id="pQ"></p>
+                    <div class="p-answer" id="pAnswer" hidden>
+                        <p class="p-a"><strong id="pA"></strong></p>
+                        <p class="p-full" id="pFull"></p>
+                    </div>
+                </div>
+                <div id="pEssay"></div>
+                <button type="button" class="btn block" id="pReveal">정답 보기</button>
+                <div class="p-judge" id="pJudge" hidden>
+                    <button type="button" class="btn ghost" id="pWrong">다음 복습에 다시 보기</button>
+                    <button type="button" class="btn" id="pRight">기억났습니다</button>
+                </div>
+            </div>
+
+            <div id="pDone" hidden>
+                <div class="card p-result">
+                    <h2 class="card-title" id="pResultTitle"></h2>
+                    <p class="card-text" id="pResultText"></p>
+                </div>
+                <button type="button" class="btn block" id="pRetry" hidden>표시한 문제만 지금 다시 풀기</button>
+                <button type="button" class="btn ghost block p-gap" id="pAgain">처음으로</button>
+            </div>
+        </section>
+
+        <!-- 복습 화면: 회차에 맞는 자료를 순서대로 -->
+        <section class="view flow" id="view-session">
+            <div class="screen-bar">
+                <button type="button" class="icon-btn" id="sExit" aria-label="나가기">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+                </button>
+                <p class="screen-title" id="sLabel"></p>
+            </div>
+            <ol class="s-steps" id="sSteps" aria-label="복습 단계"></ol>
+            <h1 class="app-h1" id="sTitle"></h1>
+            <div id="sBody"></div>
+            <div class="screen-foot" id="sFoot"></div>
+        </section>
+
+        <!-- 새 코스 -->
+        <section class="view flow" id="view-add">
+            <div class="screen-bar">
+                <button type="button" class="icon-btn" id="addClose" aria-label="닫기">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+                </button>
+                <p class="screen-title" id="addTitle">새 복습 코스</p>
+            </div>
+
+            <!-- 만드는 중: 입력 화면 대신 보여 준다 -->
+            <div class="making" id="addBusy" hidden>
+                <img class="making-mascot mascot" src="icons/cosmo.svg" alt="" width="72" height="72">
+                <h1 class="app-h1">코스를 만드는 중입니다</h1>
+                <p class="making-status" id="busyStatus" role="status"></p>
+                <div class="making-bar" aria-hidden="true"><span></span></div>
+                <div class="plan-preview" id="busyPlan"></div>
+                <p class="note">자료가 길면 더 걸립니다. 이 화면을 열어 두는 것이 좋습니다.</p>
+            </div>
+
+            <form id="addForm" novalidate>
+                <ol class="s-steps" id="aSteps" aria-label="코스 만들기 단계"><li class="now">1. 목표일</li><li>2. 자료</li></ol>
+                <p class="draft-bar" id="draftBar" hidden><span>작성하던 내용을 불러왔습니다.</span><button type="button" class="text-btn" id="draftClear">비우기</button></p>
+
+                <!-- 1단계: 일정이 먼저 보이게 -->
+                <div id="addStep1">
+                    <h1 class="app-h1">목표일을 정합니다</h1>
+                    <label class="field">
+                        <span>과목명</span>
+                        <input type="text" id="aSubject" maxlength="40" placeholder="예: 미시경제학">
+                    </label>
+                    <label class="field">
+                        <span>목표일 <small>시험일처럼 그때까지 기억해야 하는 날. 오늘부터 3일~45일 사이</small></span>
+                        <input type="date" id="aExam">
+                    </label>
+                    <div class="plan-preview" id="aPreview" aria-live="polite" hidden></div>
+                </div>
+
+                <!-- 2단계: 자료 -->
+                <div id="addStep2" hidden>
+                    <h1 class="app-h1" id="aTitle2">공부한 자료를 넣습니다</h1>
+                    <p class="step-summary"><span id="aSummary"></span><button type="button" class="text-btn" id="aBack">고치기</button></p>
+                    <label class="field">
+                        <span>단원 이름 <small>선택. 비워 두면 자동으로 붙입니다</small></span>
+                        <input type="text" id="aUnit" maxlength="30" placeholder="예: BPE와 인코딩">
+                    </label>
+                    <label class="field">
+                        <span>복습할 내용 <small>이미 공부한 강의 자료를 붙여넣거나 PDF로 불러옵니다. 최대 100,000자. 긴 자료는 약 8,000자씩 나눠 묶음마다 최대 20문제를 만듭니다</small></span>
+                        <textarea id="aMaterial" rows="9" placeholder="여기에 붙여넣기"></textarea>
+                    </label>
+                    <div class="count-row">
+                        <span id="aCount">0 / 100,000자</span>
+                        <button type="button" class="btn ghost small" id="aTrim" hidden>100,000자에 맞게 줄이기</button>
+                    </div>
+                    <div class="field">
+                        <span class="field-title">PDF에서 불러오기 <small>글자가 들어 있는 PDF만 읽습니다. 스캔본·사진은 읽지 못합니다</small></span>
+                        <label class="pdf-pick" id="pdfPick">
+                            <input type="file" id="aPdf" accept="application/pdf,.pdf">
+                            <span id="pdfPickText">PDF 파일 고르기</span>
+                        </label>
+                        <p class="note" id="pdfStatus" role="status">파일은 이 기기 안에서 읽으며 파일 자체는 전송하지 않습니다.</p>
+                        <div class="pdf-range" id="pdfRange" hidden>
+                            <input type="number" id="pdfFrom" min="1" inputmode="numeric" aria-label="시작 쪽"><span>~</span>
+                            <input type="number" id="pdfTo" min="1" inputmode="numeric" aria-label="끝 쪽"><span>쪽</span>
+                            <button type="button" class="btn ghost small" id="pdfApply">이 범위 넣기</button>
+                        </div>
+                        <label class="pdf-glue" id="pdfGlueRow" hidden><input type="checkbox" id="pdfGlue"><span>"안타깝 게"처럼 낱말 중간이 띄어져 있으면 켜기 (줄이 바뀐 곳의 한글을 붙입니다)</span></label>
+                    </div>
+                    <fieldset class="field">
+                        <legend>자료 유형 <small>AI가 문제를 고를 때 참고합니다</small></legend>
+                        <div class="seg">
+                            <label><input type="radio" name="aType" value="concept" checked><span>개념·정의</span></label>
+                            <label><input type="radio" name="aType" value="argument"><span>논증·서술</span></label>
+                            <label><input type="radio" name="aType" value="formula"><span>공식·문제풀이</span></label>
+                            <label><input type="radio" name="aType" value="fact"><span>사실·암기</span></label>
+                        </div>
+                    </fieldset>
+                    <div id="aiBox" hidden>
+                        <label class="field" id="aCodeField">
+                            <span>접근 코드 <small>서버를 켠 사람이 정한 코드</small></span>
+                            <input type="password" id="aCode" maxlength="80" autocomplete="off">
+                        </label>
+                        <p class="note" id="aiNote"></p>
+                    </div>
+                    <p class="note" id="aiOff" hidden>AI 서버에 연결되지 않아 간단한 방식으로 만듭니다. 문장을 나누고 낱말 하나를 가리며, 중요한 내용을 골라내지는 못합니다.</p>
+                </div>
+
+                <div class="screen-foot">
+                    <p class="error" id="addError" role="alert" hidden></p>
+                    <button type="button" class="btn block" id="addNext">다음: 자료 넣기</button>
+                    <button type="submit" class="btn block" id="addSubmit" hidden>복습 코스 만들기</button>
+                </div>
+            </form>
+        </section>
+
+        <!-- 코스를 만든 직후: 일정과 만든 자료를 확인하고 바로 읽기 -->
+        <section class="view flow" id="view-ready">
+            <div id="readyBody"></div>
+            <div class="screen-foot" id="readyFoot"></div>
+        </section>
+
+        <!-- 설정 -->
+        <section class="view" id="view-info">
+            <h1 class="app-h1">설정</h1>
+
+            <h2 class="group-label">홈 화면에 추가</h2>
+            <div class="card">
+                <button type="button" class="btn block" data-install hidden>지금 설치하기</button>
+                <ol class="steps" id="installSteps"></ol>
+                <p class="note" id="installNote"></p>
+            </div>
+
+            <h2 class="group-label">내 자료 백업</h2>
+            <div class="card">
+                <p class="card-text">자료와 복습 기록은 이 기기의 브라우저에 저장됩니다. 브라우저 데이터를 지우거나 기기를 바꾸면 사라지므로, 중요한 자료는 파일로 저장해 두기 바랍니다.</p>
+                <p class="notice" id="originWarn" hidden>지금 ngrok 주소로 열려 있습니다. 서버를 다시 켰을 때 주소가 달라지면 이 자료가 보이지 않습니다. 같은 주소가 유지되는지 확인하고, 백업을 저장해 두기 바랍니다.</p>
+                <button type="button" class="btn ghost block" id="bSave">백업 파일 저장</button>
+                <label class="btn ghost block file-btn">
+                    <input type="file" id="bFile" accept="application/json,.json">
+                    <span>백업 불러오기</span>
+                </label>
+                <p class="note" id="bStatus" role="status"></p>
+            </div>
+
+            <h2 class="group-label">안내</h2>
+            <div class="list">
+                <div class="info-row">
+                    <h3>문제 순서</h3>
+                    <p id="orderMode">확인하는 중입니다.</p>
+                </div>
+                <div class="info-row">
+                    <h3>알림</h3>
+                    <p>알림은 아직 지원하지 않습니다. 앱을 열면 오늘 복습이 맨 위에 표시됩니다.</p>
+                </div>
+                <div class="info-row">
+                    <h3>AI로 만든 내용</h3>
+                    <p>복습 정리와 채점 기준의 문장은 근거 원문과 숫자, 부정, 이름을 비교하고, 맞지 않으면 원문 문장으로 바꿉니다. 뜻이 맞는지까지는 확인하지 못하므로 원문을 함께 보기 바랍니다. 서술형 질문은 AI가 만든 것입니다.</p>
+                </div>
+                <div class="info-row">
+                    <h3>개인정보</h3>
+                    <p id="privacyText">AI 서버에 연결된 상태에서 코스를 만들면 과목명과 복습 내용이 서버로 전송됩니다. 개인정보나 밖으로 보내면 안 되는 자료는 넣지 않기 바랍니다. PDF 파일 자체는 전송하지 않습니다.</p>
+                    <p id="logMode"></p>
+                </div>
+                <div class="info-row">
+                    <h3>사용한 오픈소스</h3>
+                    <p>Pretendard (SIL OFL 1.1) · PDF.js (Apache-2.0) · ts-fsrs (MIT) · Kiwi, kiwipiepy (LGPL v3) · FastAPI (MIT)</p>
+                </div>
+            </div>
+
+            <details class="advanced">
+                <summary>고급 설정 (서버 연결·시험용)</summary>
+                <div class="card">
+                    <p class="card-text" id="infoMode">연결 상태를 확인하는 중입니다.</p>
+                    <label class="field">
+                        <span>서버 주소 <small>보통은 비워 둡니다</small></span>
+                        <input type="url" id="sUrl" placeholder="https://서버주소" autocomplete="off" spellcheck="false">
+                    </label>
+                    <button type="button" class="btn ghost block" id="sSave">저장하고 연결 확인</button>
+                    <label class="pdf-glue"><input type="checkbox" id="testerBox"><span>개발·시험용 기기입니다 (이 기기의 기록은 성과 수치에서 뺍니다)</span></label>
+                </div>
+            </details>
+        </section>
+    </main>
+
+    <button type="button" class="fab" id="fab" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg>
+        <span id="fabText">새 코스</span>
+    </button>
+
+    <nav class="tabbar" aria-label="주요 메뉴">
+        <button type="button" class="tab active" data-view="today" aria-current="page">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v8a1.5 1.5 0 0 1-1.5 1.5H15v-6H9v6H5.5A1.5 1.5 0 0 1 4 19z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>오늘</span><i class="tab-dot" id="todayDot" hidden></i>
+        </button>
+        <button type="button" class="tab" data-view="materials">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 5.5h13A1.5 1.5 0 0 1 20 7v11.5a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.500V7a1.5 1.5 0 0 1 1.5-1.5zM4 10h16M8.500 3.500v4M15.500 3.500v4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>일정</span>
+        </button>
+        <button type="button" class="tab" data-view="practice">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19l-4 1zM14 7l3 3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>연습</span>
+        </button>
+        <button type="button" class="tab" data-view="info">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h9M17 8h3M4 16h3M11 16h9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="15" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="16" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+            <span>설정</span>
+        </button>
+    </nav>
+
+    <script src="config.js"></script>
+    <script src="api.js"></script>
+    <script src="headlines.js"></script>
+    <script src="mascot.js"></script>
+    <script src="runner.js"></script>
+    <script src="pwa.js"></script>
+    <script src="pdf-import.js"></script>
+    <script src="course.js"></script>
+    <script src="recall.js"></script>
+    <script src="server.js"></script>
+    <script src="backup.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

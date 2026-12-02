@@ -1,0 +1,372 @@
+"""
+결과 확인: AI가 만든 것을 입력 원문과 대조한다.
+ - 정답: 근거 문장에 글자 그대로, 낱말 처음부터, 한 번만 있고, 명사로 된 말이어야 한다. 아니면 버린다.
+ - 정리 문장과 채점 항목: 숫자와 수량 단위, 긍정·부정, 늘고 주는 방향이 근거 문장들과 어긋나거나,
+   근거에 없는 이름이나 다른 문장의 말이 있으면 AI의 문장 대신 **원문 문장**을 보여 준다. 근거 번호가 없으면 버린다.
+ - 빈칸 문제 문장은 AI가 쓴 글이 아니라 원문 문장으로 여기서 만든다.
+자세한 규칙과 못 잡는 경우는 meaning.py, 얼마나 잡는지는 evalset.py.
+"""
+import math
+import re
+
+from . import meaning, nlp
+
+# 자료 길이(글자)별 읽을거리와 문제의 최대 개수: (이 길이까지, 읽을거리, 문제)
+SIZES = [(4000, 8, 20), (8000, 10, 20), (10 ** 9, 12, 20)]     # 자료 하나 = 단원 하나, 문제는 최대 20개
+MAX_HEADLINE_LENGTH = 70
+MAX_ANSWER_LENGTH = 30
+MIN_HEADLINES = 3       # AI 결과가 이보다 적게 남으면 Kiwi 결과로 채운다 (자료가 짧으면 그 길이까지)
+MIN_QUIZ = 15           # 단원 하나는 서술형을 합쳐 15문제 이상으로 복습한다. 문장이 모자라면 문장 수까지만
+QUIZ_PER_SENTENCE = 2   # 한 문장에서 낼 빈칸 수. 한 문장만 여러 번 묻지 않게
+# 복습 정리와 서술형의 최대 개수: (이 길이까지, 정리 묶음, 서술형)
+REVIEW_SIZES = [(600, 3, 2), (4000, 5, 4), (10 ** 9, 8, 5)]
+MIN_POINTS = 3          # 정리 문장이 이보다 적으면 원문 문장 읽을거리를 대신 보여 준다
+MAX_POINTS = 5          # 묶음 하나의 문장 수
+MIN_ITEMS, MAX_ITEMS = 2, 6     # 서술형 하나의 채점 항목 수
+MAX_REFS = 4
+MAX_POINT_LENGTH = 130
+MAX_TITLE_LENGTH = 40
+MAX_QUESTION_LENGTH = 160
+ESSAY_TYPES = ('explain', 'compare', 'argument', 'process')
+
+_BULLET = re.compile(r'^[\s\-•·*]+')
+_LIST_NUMBER = re.compile(r'^\d{1,2}[.)]\s+')
+_NUMBER = re.compile(r'\d+(?:,\d{3})*(?:\.\d+)?')
+_WORD_CHAR = re.compile(r'[0-9A-Za-z가-힣]')
+
+
+def split_sentences(text):
+    """문장 나누기. 웹앱(public/headlines.js)의 sentences와 같은 규칙이다."""
+    parts = re.sub(r'([.!?。])\s+', r'\1\n', str(text or '')).split('\n')
+    out = []
+    for part in parts:
+        part = _LIST_NUMBER.sub('', _BULLET.sub('', part))
+        part = re.sub(r'\s+', ' ', part).strip()
+        if len(part) >= 8:
+            out.append(part)
+    return out
+
+
+def limits(sentences):
+    """(읽을거리 최대 개수, 문제 최대 개수)"""
+    length = sum(len(s) for s in sentences)
+    return next((h, q) for bound, h, q in SIZES if length <= bound)
+
+
+def spread_pick(sentences, count):
+    """
+    긴 자료에서 앞부분만 고르지 않게, 자료를 count 구간으로 나누고 구간마다 핵심 문장 하나를 고른다.
+    핵심의 기준은 자료 전체에서 되풀이되는 명사를 많이 담은 정도다. 고른 문장은 원래 순서대로 돌려준다.
+    """
+    if len(sentences) <= count:
+        return list(sentences)
+    words = [{word for word, _, _ in nlp.noun_chunks(s)} for s in sentences]
+    seen = {}
+    for found in words:
+        for word in found:
+            seen[word] = seen.get(word, 0) + 1
+
+    def score(i):
+        repeated = sum(seen[w] - 1 for w in words[i])
+        return (repeated + len(words[i]) * 0.5) / math.sqrt(len(words[i]) + 1)
+
+    picked = []
+    for part in range(count):
+        start, end = part * len(sentences) // count, (part + 1) * len(sentences) // count
+        picked.append(max(range(start, end), key=lambda i: (score(i), -i)))
+    return [sentences[i] for i in picked]
+
+
+def is_heading(sentence):
+    """짧고 문장으로 끝나지 않는 줄은 소제목으로 본다."""
+    return len(sentence) < 14 and not re.search(r'([.!?。]|다)$', sentence)
+
+
+def numbers_in(text):
+    """숫자를 통째로 뽑는다. "1,950"과 "1950"은 같고, "5"는 "1950" 속의 5와 다르다."""
+    return [n.replace(',', '') for n in _NUMBER.findall(str(text))]
+
+
+def _word_starts(sentence, answer):
+    """정답이 낱말의 처음에서 시작하는 위치. 한글은 조사가 뒤에 붙으므로 뒤는 숫자·영문이 잘리는 경우만 막는다."""
+    found = []
+    i = sentence.find(answer)
+    while i >= 0:
+        before = sentence[i - 1] if i > 0 else ''
+        rest = sentence[i + len(answer):]
+        cut_number = answer[-1].isdigit() and re.match(r'\d|[.,]\d', rest)
+        cut_english = re.search(r'[A-Za-z]$', answer) and re.match(r'[A-Za-z]', rest)
+        if not (before and _WORD_CHAR.match(before)) and not cut_number and not cut_english:
+            found.append(i)
+        i = sentence.find(answer, i + 1)
+    return found
+
+
+def _source_of(sentences, number):
+    if type(number) is int and 1 <= number <= len(sentences):
+        return sentences[number - 1]
+    return None
+
+
+def review_limits(sentences):
+    """(정리 묶음 최대 개수, 서술형 최대 개수)"""
+    length = sum(len(s) for s in sentences)
+    return next((n, e) for bound, n, e in REVIEW_SIZES if length <= bound)
+
+
+def check_statement(text, sentences, refs):
+    """
+    AI가 쓴 문장이 근거 문장들(refs, 1부터)과 어긋나 보이는가. (버리는 이유 또는 None, 원문에 없는 낱말)
+    """
+    sources = [sentences[i - 1] for i in refs]
+    joined = ' '.join(sources)
+    known = set(numbers_in(joined))
+    if any(n not in known for n in numbers_in(text)):
+        return '원문에 없는 숫자', []
+    problem = meaning.check_meaning_of(text, sources)
+    if problem:
+        return problem, []
+    return meaning.check_words(text, sentences, list(refs))
+
+
+def check_headline(sentences, item):
+    source = _source_of(sentences, item.get('sentence_no'))
+    if not source:
+        return None, '근거 문장 없음'
+    headline = re.sub(r'\s+', ' ', str(item.get('headline') or '')).strip()
+    if not headline:
+        return None, '빈 읽을거리'
+    if len(headline) > MAX_HEADLINE_LENGTH:
+        return None, '읽을거리가 너무 김'
+    problem, new_words = check_statement(headline, sentences, [item['sentence_no']])
+    if problem:
+        return None, problem
+    return {'headline': headline, 'full': source, 'extra': new_words}, None
+
+
+def _clean(value):
+    return re.sub(r'\s+', ' ', value).strip() if isinstance(value, str) else ''
+
+
+def _list(value):
+    return value if isinstance(value, list) else []
+
+
+def check_point(sentences, item):
+    """
+    정리 문장이나 채점 항목 하나. (결과 또는 None, 이유 또는 None)
+    근거 번호가 없으면 버린다. 근거는 있는데 문장이 확인을 통과하지 못하면 원문 문장을 대신 쓴다(verbatim).
+    """
+    if not isinstance(item, dict):
+        return None, '형식이 잘못된 항목'
+    refs = [n for n in dict.fromkeys(n for n in _list(item.get('refs')) if type(n) is int)
+            if 1 <= n <= len(sentences)][:MAX_REFS]
+    if not refs:
+        return None, '근거 문장 없음'
+    text = _clean(item.get('text'))
+    problem, new_words = '빈 문장', []
+    if len(text) > MAX_POINT_LENGTH:
+        problem = '문장이 너무 김'
+    elif text:
+        problem, new_words = check_statement(text, sentences, refs)
+    if problem:
+        sources = [sentences[i - 1] for i in refs[:2]]
+        return {'text': ' '.join(sources), 'sources': sources, 'extra': [], 'verbatim': True}, problem
+    return {'text': text, 'sources': [sentences[i - 1] for i in refs], 'extra': new_words}, None
+
+
+def _points(sentences, values, limit, rejected):
+    out, seen = [], set()
+    for value in _list(values):
+        point, reason = check_point(sentences, value)
+        if reason:
+            rejected.append(reason)
+        if point and point['text'] not in seen and len(out) < limit:
+            seen.add(point['text'])
+            out.append(point)
+    return out
+
+
+def _outside(text, document):
+    """제목이나 질문에 자료에 없는 숫자나 이름이 있는가."""
+    if any(n not in set(numbers_in(document)) for n in numbers_in(text)):
+        return '원문에 없는 숫자'
+    flat = nlp.squash(document)
+    if any(tag in nlp.NAME_TAGS and nlp.squash(form) not in flat for form, tag in nlp.nouns(text)):
+        return '원문에 없는 이름이나 용어'
+    return None
+
+
+def check_notes(sentences, value, limit):
+    document = ' '.join(sentences)
+    out, rejected, used = [], [], set()
+    for block in _list(value):
+        if not isinstance(block, dict):
+            rejected.append('형식이 잘못된 항목')
+            continue
+        points = [p for p in _points(sentences, block.get('points'), MAX_POINTS, rejected) if p['text'] not in used]
+        if not points or len(out) >= limit:
+            continue
+        used.update(p['text'] for p in points)
+        title = _clean(block.get('title'))
+        if len(title) > MAX_TITLE_LENGTH or _outside(title, document):
+            title = ''
+        out.append({'title': title, 'points': points})
+    return out, rejected
+
+
+def check_essays(sentences, value, limit):
+    document = ' '.join(sentences)
+    out, rejected, seen = [], [], set()
+    for essay in _list(value):
+        if not isinstance(essay, dict):
+            rejected.append('형식이 잘못된 항목')
+            continue
+        question = _clean(essay.get('question'))
+        if not 8 <= len(question) <= MAX_QUESTION_LENGTH:
+            rejected.append('질문 길이가 맞지 않음')
+            continue
+        problem = _outside(question, document)
+        if problem:
+            rejected.append(problem)
+            continue
+        if nlp.squash(question) in seen:
+            rejected.append('중복 항목')
+            continue
+        items = _points(sentences, essay.get('items'), MAX_ITEMS, rejected)
+        # 항목이 모두 원문으로 바뀌었으면 질문과 답이 맞는지 알 수 없어 내지 않는다
+        if len(items) < MIN_ITEMS or all(i.get('verbatim') for i in items):
+            rejected.append('채점 기준이 모자람')
+            continue
+        if len(out) < limit:
+            seen.add(nlp.squash(question))
+            kind = essay.get('type') if essay.get('type') in ESSAY_TYPES else 'explain'
+            out.append({'type': kind, 'question': question, 'items': items})
+    return out, rejected
+
+
+def written_points(result):
+    """AI가 쓴 문장 중 원문으로 바꾸지 않고 남은 수 (정리 문장, 채점 항목)."""
+    notes = sum(not p.get('verbatim') for block in result.get('notes', []) for p in block['points'])
+    items = sum(not p.get('verbatim') for essay in result.get('essays', []) for p in essay['items'])
+    return notes, items
+
+
+def _quiz_from(source, answer):
+    if not answer:
+        return None, '빈 정답'
+    if len(answer) > MAX_ANSWER_LENGTH or len(answer) * 2 > len(source):
+        return None, '정답이 너무 김'
+    if '____' in source:
+        return None, '원문에 빈칸 기호가 있음'
+    starts = _word_starts(source, answer)
+    if not starts:
+        return None, '정답이 근거 문장에 없음'
+    if source.find(answer) != source.rfind(answer):
+        return None, '정답이 문장에 두 번 이상 있어 노출됨'
+    at = starts[0]
+    problem = meaning.check_answer(source, at, answer)
+    if problem:
+        return None, problem
+    return {'text': source[:at] + '____' + source[at + len(answer):], 'answer': answer, 'sentence': source}, None
+
+
+def check_quiz(sentences, item):
+    source = _source_of(sentences, item.get('sentence_no'))
+    if not source:
+        return None, '근거 문장 없음'
+    answer = str(item.get('answer') or '').strip()
+    if answer:
+        answer = nlp.strip_particles(answer)
+    return _quiz_from(source, answer)
+
+
+def _run(items, check, key_of, limit):
+    passed, rejected, seen = [], [], set()
+    for item in items if isinstance(items, list) else []:
+        value, reason = check(item) if isinstance(item, dict) else (None, '형식이 잘못된 항목')
+        if not value:
+            rejected.append(reason)
+            continue
+        key = key_of(item, value)
+        if key in seen:
+            rejected.append('중복 항목')
+            continue
+        seen.add(key)
+        if len(passed) < limit:
+            passed.append(value)
+    return passed, rejected
+
+
+def verify(sentences, generated):
+    generated = generated if isinstance(generated, dict) else {}
+    _, max_quiz = limits(sentences)
+    max_notes, max_essays = review_limits(sentences)
+    notes, rejected_n = check_notes(sentences, generated.get('notes'), max_notes)
+    essays, rejected_e = check_essays(sentences, generated.get('essays'), max_essays)
+    per_sentence = {}
+
+    def check(item):
+        value, reason = check_quiz(sentences, item)
+        if value and per_sentence.get(value['sentence'], 0) >= QUIZ_PER_SENTENCE:
+            return None, '한 문장에서 낸 빈칸이 너무 많음'
+        if value:
+            per_sentence[value['sentence']] = per_sentence.get(value['sentence'], 0) + 1
+        return value, reason
+
+    # 서술형과 합쳐 단원 하나의 문제 수 상한을 넘지 않는다
+    quiz, rejected_q = _run(generated.get('quizzes'), check,
+                            lambda x, v: (x.get('sentence_no'), v['answer']), max_quiz - len(essays))
+    return {
+        'headlines': [], 'notes': notes, 'essays': essays, 'quiz': quiz,
+        'rejected': {'headlines': [], 'quiz': rejected_q, 'notes': rejected_n, 'essays': rejected_e},
+    }
+
+
+def kiwi_course(sentences):
+    """AI 없이 Kiwi만으로 만든다: 읽을거리는 원문 문장 그대로, 빈칸은 문장마다 대표 명사 하나."""
+    body = [s for s in sentences if not is_heading(s)]
+    max_headlines, max_quiz = limits(sentences)
+    headlines = [{'id': i, 'headline': s, 'full': s, 'extra': []}
+                 for i, s in enumerate(spread_pick(body or sentences, max_headlines))]
+    quiz = []
+    used = {}
+    for sentence in spread_pick(body, max_quiz):
+        candidates = []
+        for word, _, _ in nlp.noun_chunks(sentence):
+            item, _reason = _quiz_from(sentence, word)
+            if item:
+                candidates.append(item)
+        if candidates:
+            # 같은 낱말만 거듭 묻지 않도록, 덜 쓴 정답을 먼저 고른다 (같으면 점수 순서 유지)
+            best = min(candidates, key=lambda c: used.get(c['answer'], 0))
+            used[best['answer']] = used.get(best['answer'], 0) + 1
+            quiz.append(best)
+    return {'headlines': headlines, 'notes': [], 'essays': [], 'quiz': quiz,
+            'rejected': {'headlines': [], 'quiz': [], 'notes': [], 'essays': []}}
+
+
+def top_up(result, sentences):
+    """
+    원문 확인 뒤 남은 것이 너무 적으면, AI가 다루지 않은 문장을 Kiwi 결과로 채운다.
+    정리가 모자라면 원문 문장 읽을거리(headlines)를, 문제(서술형 포함)가 모자라면 빈칸을 채운다.
+    채운 항목은 by='kiwi' 로 표시한다. (result, 채운 수)를 돌려준다.
+    """
+    extra = kiwi_course(sentences)
+    added = {'headlines': 0, 'quiz': 0}
+    points = sum(len(block['points']) for block in result.get('notes', []))
+    wanted = [('headlines', 0 if points >= MIN_POINTS else MIN_HEADLINES, lambda x: x['full']),
+              ('quiz', MIN_QUIZ - len(result.get('essays', [])), lambda x: x['sentence'])]
+    for key, minimum, source_of in wanted:
+        items = list(result[key])
+        covered = {source_of(x) for x in items}
+        for candidate in extra[key]:
+            if len(items) >= minimum:
+                break
+            if source_of(candidate) not in covered:
+                items.append(dict(candidate, by='kiwi'))
+                covered.add(source_of(candidate))
+                added[key] += 1
+        result = dict(result, **{key: items})
+    result['headlines'] = [dict(h, id=i) for i, h in enumerate(result['headlines'])]
+    return result, added

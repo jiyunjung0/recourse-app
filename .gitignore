@@ -1,0 +1,14 @@
+.env
+.env.*
+node_modules/
+.netlify/
+.vercel/
+__pycache__/
+*.pyc
+.venv/
+
+# 올리지 않는 것: 점검 결과(모델이 만든 예시), 디자인 시안 그림, 예전 코드
+/ai_check_result/
+/ai_check_result_before/
+/legacy_claude_js/
+/*.png

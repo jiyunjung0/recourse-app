@@ -1,0 +1,371 @@
+"""
+리코스 FastAPI 서버
+  GET  /api/health      서버와 모델 상태
+  POST /api/generate    읽을거리와 빈칸 문제 만들기
+  GET  /api/jobs/{id}   작업 상태와 결과 (계속 켜 두는 서버에서만)
+  그 밖의 주소            웹앱(public 폴더)
+
+두 가지로 동작한다.
+ - 계속 켜 두는 서버(내 컴퓨터, Colab): 생성이 몇 분 걸릴 수 있어 접수 번호를 먼저 돌려주고 앱이 확인한다.
+   휴대폰 화면이 꺼지거나 연결이 잠깐 끊겨도 작업은 계속된다.
+ - 요청마다 실행되는 서버(Vercel): 다음 확인 요청이 다른 서버에 갈 수 있어 한 번의 요청으로 결과를 돌려준다.
+
+환경 변수 (API 키는 providers.py에 있다)
+  OPEN_ACCESS        1이면 접근 코드 없이 AI를 쓴다. 대신 요청 수를 제한한다.
+  APP_ACCESS_CODE    앱에서 입력할 접근 코드 (8자 이상). OPEN_ACCESS가 아니면 AI를 쓸 때 반드시 필요하다.
+  DAILY_LIMIT        서버 한 대가 하루에 AI로 만드는 코스 수 (접근 코드 없이 열 때). 기본 100
+  DAILY_PER_CLIENT   한 사용자(접속 주소)가 하루에 AI로 만드는 코스 수. 기본 10
+  RECOURSE_MODEL     Colab에서 직접 돌릴 Hugging Face 모델 이름
+  RECOURSE_ORIGINS   다른 주소(Netlify 등)에서 부를 때 허용할 출처. 쉼표로 구분
+"""
+import hmac
+import itertools
+import json
+import logging
+import os
+import secrets
+import threading
+import time
+from collections import deque
+from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import generator, nlp, providers, verify
+
+MIN_MATERIAL = 20
+MAX_MATERIAL = 12_000     # 글자. 웹앱(public/app.js)의 MAX_TEXT와 같다
+MAX_BODY = 80_000        # 바이트. 12,000자 한글은 약 36,000바이트
+MIN_CODE = 8
+RATE_LIMIT = 20          # 60초 동안 받는 생성 작업 수 (서버 전체)
+FAIL_LIMIT = 20          # 60초 동안 틀린 접근 코드가 이만큼이면 잠시 모두 막는다
+MAX_WAITING = 5          # 끝나지 않은 작업 수의 상한
+JOB_TTL = 900            # 끝난 작업을 지우기까지의 시간(초)
+MAX_ATTEMPTS = 2         # 모델 하나에 묻는 횟수 (처음 + 실패했을 때 한 번 더)
+TIME_BUDGET = 55         # 초. 이만큼 지났으면 AI를 더 부르지 않고 Kiwi로 만든다 (API를 쓸 때)
+OPEN_PER_MINUTE = 15     # 접근 코드 없이 열 때, 한 사용자가 1분에 보낼 수 있는 요청 수
+PUBLIC = Path(__file__).resolve().parent.parent / 'public'
+
+log = logging.getLogger('recourse')
+
+
+class Window:
+    """최근 60초 동안의 횟수"""
+
+    def __init__(self, limit):
+        self.limit, self.times, self.lock = limit, deque(), threading.Lock()
+
+    def _trim(self):
+        now = time.monotonic()
+        while self.times and now - self.times[0] > 60:
+            self.times.popleft()
+        return now
+
+    def full(self):
+        with self.lock:
+            self._trim()
+            return len(self.times) >= self.limit
+
+    def add(self):
+        with self.lock:
+            self.times.append(self._trim())
+
+
+class Quota:
+    """
+    접근 코드 없이 열 때의 사용량. 서버 메모리에만 있어서 서버가 다시 켜지거나 여러 대가 되면 따로 센다.
+    비용의 확실한 상한은 API 서비스에서 정하는 사용 한도다. 이것은 한 사람이 몰아 쓰는 것을 막는 장치다.
+    """
+
+    def __init__(self, per_minute, per_client_day, per_day):
+        self.per_minute, self.per_client_day, self.per_day = per_minute, per_client_day, per_day
+        self.lock, self.recent, self.day, self.used, self.total = threading.Lock(), {}, '', {}, 0
+
+    def too_fast(self, client):
+        with self.lock:
+            now = time.monotonic()
+            if len(self.recent) > 5000:
+                self.recent.clear()
+            times = self.recent.setdefault(client, deque())
+            while times and now - times[0] > 60:
+                times.popleft()
+            if len(times) >= self.per_minute:
+                return True
+            times.append(now)
+            return False
+
+    def take(self, client):
+        """오늘 AI를 한 번 더 쓸 수 있으면 세고 True."""
+        with self.lock:
+            today = datetime.now(timezone.utc).date().isoformat()
+            if today != self.day:
+                self.day, self.used, self.total = today, {}, 0
+            if self.total >= self.per_day or self.used.get(client, 0) >= self.per_client_day:
+                return False
+            self.used[client] = self.used.get(client, 0) + 1
+            self.total += 1
+            return True
+
+
+def run_model(backend, sentences, material_type, subject, deadline=None):
+    """
+    모델에 묻고 원문 확인을 한다. 결과가 하나도 남지 않으면 고칠 점을 알려 주고 한 번 더 묻는다.
+    (결과 또는 None, 실패 이유, 시도 횟수)
+    """
+    messages = generator.build_messages(sentences, material_type, subject)
+    reason = ''
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        if attempt > 1 and deadline and time.monotonic() > deadline:
+            return None, reason, attempt - 1
+        try:
+            text = backend.complete(messages)
+        except Exception as error:  # 원문은 로그에 남기지 않는다
+            log.error('모델 실행 실패: %s', type(error).__name__)
+            return None, 'model_error', attempt
+        try:
+            result = verify.verify(sentences, generator.parse_json(text))
+        except ValueError:
+            reason = 'bad_output'
+        else:
+            # 원문으로 바꾼 문장만 남은 것은 AI가 만든 것으로 치지 않는다
+            if result['quiz'] or any(verify.written_points(result)):
+                return result, '', attempt
+            reason = 'nothing_passed'
+        messages = generator.retry_messages(generator.build_messages(sentences, material_type, subject), text)
+    return None, reason, MAX_ATTEMPTS
+
+
+def as_list(backend):
+    if backend is None:
+        return []
+    return list(backend) if isinstance(backend, (list, tuple)) else [backend]
+
+
+def build_course(backends, sentences, material_type, subject, time_budget=None):
+    """backends를 앞에서부터 쓰고, 하나도 쓸 만한 결과를 주지 못하면 Kiwi로 만든다."""
+    started = time.monotonic()
+    deadline = started + time_budget if time_budget else None
+    reason, attempts = '', 0
+    for backend in as_list(backends):
+        if attempts and deadline and time.monotonic() > deadline:
+            break
+        result, reason, tried = run_model(backend, sentences, material_type, subject, deadline)
+        attempts += tried
+        if result:
+            result, added = verify.top_up(result, sentences)
+            return {'ok': True, 'mode': 'ai', 'model': backend.name, 'attempts': attempts, 'topped_up': added,
+                    'ms': int((time.monotonic() - started) * 1000), **result}
+    return {'ok': True, 'mode': 'kiwi', 'model': '', 'fallback': reason, 'attempts': attempts,
+            'ms': int((time.monotonic() - started) * 1000), **verify.kiwi_course(sentences)}
+
+
+class FreshFiles(StaticFiles):
+    """웹앱 파일은 쓸 때마다 바뀌었는지 확인하게 한다. 예전 스크립트가 새 화면과 섞이지 않게."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers['Cache-Control'] = 'no-cache'
+        return response
+
+
+def create_app(backend=None, access_code=None, origins=None, serve_web=True,
+               open_access=False, serverless=False, daily_limit=400, daily_per_client=40, trust_proxy=False):
+    """
+    backend: complete(messages)->str 를 가진 객체나 그 목록. 없으면 Kiwi만 쓴다.
+    open_access: 접근 코드 없이 AI를 쓴다. serverless: 한 번의 요청으로 결과를 돌려준다.
+    trust_proxy: 앞단(Vercel)이 알려 주는 접속 주소를 쓴다. 앞단이 없으면 누구나 꾸밀 수 있어 쓰지 않는다.
+    """
+    app = FastAPI(title='ReCourse', docs_url=None, redoc_url=None, openapi_url=None)
+    # 계속 켜 두는 서버는 어디서든 부를 수 있게 하고, 코드 없이 여는 서버는 같은 주소에서만 부르게 한다
+    allowed = list(origins) if origins else ([] if open_access or serverless else ['*'])
+    app.add_middleware(
+        CORSMiddleware, allow_origins=allowed, allow_methods=['GET', 'POST'],
+        allow_headers=['Content-Type', 'ngrok-skip-browser-warning'])
+
+    nlp.kiwi()    # 첫 요청이 느리지 않게 Kiwi를 미리 불러온다
+
+    if access_code and len(access_code) < MIN_CODE:
+        raise ValueError(f'접근 코드는 {MIN_CODE}자 이상이어야 합니다.')
+    if open_access:
+        access_code = None
+    # AI 모델은 접근 코드가 있거나, 코드 없이 열겠다고 정한 경우에만 쓴다
+    models = as_list(backend) if access_code or open_access else []
+    # API는 대기 시간이 정해져 있다. Colab에서 직접 돌리는 모델은 몇 분이 걸려도 기다린다
+    budget = TIME_BUDGET if models and all(getattr(m, 'service', None) for m in models) else None
+    quota = Quota(OPEN_PER_MINUTE, daily_per_client, daily_limit) if open_access else None
+
+    accepted, failed = Window(RATE_LIMIT), Window(FAIL_LIMIT)
+    jobs, jobs_lock = {}, threading.Lock()
+    running = threading.BoundedSemaphore(MAX_WAITING)
+    sequence = itertools.count()      # 접수 순번 (Windows에서는 시각이 같게 찍힐 수 있다)
+    worker = ThreadPoolExecutor(max_workers=1)    # GPU는 한 번에 한 작업만
+    app.state.jobs, app.state.worker = jobs, worker
+
+    def reply(status, body):
+        return JSONResponse(body, status_code=status, headers={'Cache-Control': 'no-store'})
+
+    def client_of(request):
+        if trust_proxy:
+            address = request.headers.get('x-real-ip') or request.headers.get('x-forwarded-for', '').split(',')[0].strip()
+            if address:
+                return address
+        return request.client.host if request.client else ''
+
+    def other_site(request):
+        """다른 웹사이트의 화면이 보낸 요청인가 (브라우저가 붙이는 Origin으로 확인)."""
+        origin = request.headers.get('origin')
+        if not origin or origin in allowed:
+            return False
+        return urlsplit(origin).netloc != request.headers.get('host')
+
+    def create(sentences, material_type, subject, use_ai):
+        result = build_course(models if use_ai else [], sentences, material_type, subject, budget)
+        if models and not use_ai:
+            result['fallback'] = 'quota'
+        return result
+
+    def drop_old():
+        now = time.monotonic()
+        for key in [k for k, j in jobs.items() if j['finished'] and now - j['finished'] > JOB_TTL]:
+            del jobs[key]
+
+    def work(job_id, sentences, material_type, subject, use_ai):
+        with jobs_lock:
+            jobs[job_id]['status'] = 'running'
+        try:
+            result = create(sentences, material_type, subject, use_ai)
+        except Exception as error:
+            log.error('생성 작업 실패: %s', type(error).__name__)
+            result = {'ok': False, 'error': 'server_error'}
+        with jobs_lock:
+            jobs[job_id].update(status='done', result=result, finished=time.monotonic())
+
+    @app.get('/api/health')
+    def health():
+        return reply(200, {'ok': True, 'backend': 'ai' if models else 'kiwi',
+                           'model': ' → '.join(m.name for m in models),
+                           'services': [m.service for m in models if getattr(m, 'service', None)],
+                           'needs_code': bool(access_code)})
+
+    async def read_limited(request):
+        """길이 정보가 없거나 틀려도, 정한 크기를 넘으면 읽기를 멈춘다."""
+        chunks, size = [], 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > MAX_BODY:
+                return None
+            chunks.append(chunk)
+        return b''.join(chunks)
+
+    @app.post('/api/generate')
+    async def generate(request: Request):
+        if quota and other_site(request):
+            return reply(403, {'ok': False, 'error': 'bad_origin'})
+        raw = await read_limited(request)
+        if raw is None:
+            return reply(413, {'ok': False, 'error': 'too_large'})
+        try:
+            body = json.loads(raw.decode('utf-8'))
+        except (ValueError, RecursionError):
+            return reply(400, {'ok': False, 'error': 'bad_json'})
+        if not isinstance(body, dict):
+            return reply(400, {'ok': False, 'error': 'bad_json'})
+        if access_code:
+            if failed.full():
+                return reply(429, {'ok': False, 'error': 'locked'})
+            if not hmac.compare_digest(str(body.get('code') or '').encode(), access_code.encode()):
+                failed.add()
+                return reply(401, {'ok': False, 'error': 'bad_code'})
+
+        subject = ' '.join(str(body.get('subject') or '').split())[:40]
+        material_type = body.get('type')
+        material = body.get('material')
+        material = material.strip() if isinstance(material, str) else ''
+        if not isinstance(material_type, str) or material_type not in generator.TYPE_GUIDE \
+                or not MIN_MATERIAL <= len(material) <= MAX_MATERIAL:
+            return reply(400, {'ok': False, 'error': 'bad_input'})
+        sentences = verify.split_sentences(material)
+        if not sentences:
+            return reply(400, {'ok': False, 'error': 'bad_input'})
+
+        client = client_of(request)
+        if quota:
+            if quota.too_fast(client):
+                return reply(429, {'ok': False, 'error': 'rate_limited'})
+        elif accepted.full():
+            return reply(429, {'ok': False, 'error': 'rate_limited'})
+        # 오늘 한도를 넘으면 거절하지 않고, 비용이 들지 않는 Kiwi로 만든다
+        use_ai = bool(models) and (not quota or quota.take(client))
+
+        if serverless:
+            if not running.acquire(blocking=False):
+                return reply(429, {'ok': False, 'error': 'busy'})
+            try:
+                result = await run_in_threadpool(create, sentences, material_type, subject, use_ai)
+            except Exception as error:
+                log.error('생성 실패: %s', type(error).__name__)
+                return reply(500, {'ok': False, 'error': 'server_error'})
+            finally:
+                running.release()
+            return reply(200, result)
+
+        with jobs_lock:
+            drop_old()
+            if sum(1 for j in jobs.values() if j['status'] != 'done') >= MAX_WAITING:
+                return reply(429, {'ok': False, 'error': 'busy'})
+            job_id = secrets.token_urlsafe(16)      # 추측할 수 없는 번호라 결과 확인에는 코드가 필요 없다
+            jobs[job_id] = {'status': 'queued', 'result': None, 'finished': 0, 'order': next(sequence)}
+        accepted.add()
+        worker.submit(work, job_id, sentences, material_type, subject, use_ai)
+        return reply(202, {'ok': True, 'job': job_id})
+
+    @app.get('/api/jobs/{job_id}')
+    def job_status(job_id: str):
+        with jobs_lock:
+            drop_old()
+            job = jobs.get(job_id)
+            if not job:
+                return reply(404, {'ok': False, 'error': 'no_job'})
+            ahead = sum(1 for j in jobs.values() if j['status'] != 'done' and j['order'] < job['order'])
+            return reply(200, {'ok': True, 'status': job['status'], 'ahead': ahead, 'result': job['result']})
+
+    if serve_web and PUBLIC.is_dir():
+        app.mount('/', FreshFiles(directory=PUBLIC, html=True), name='web')
+    elif serverless and PUBLIC.is_dir():
+        # 화면 파일은 Vercel이 직접 내보낸다. 첫 주소만 함수에 올 수 있어 index.html을 돌려준다
+        @app.get('/')
+        def home():
+            return FileResponse(PUBLIC / 'index.html', headers={'Cache-Control': 'no-cache'})
+    return app
+
+
+def create_app_from_env(env=None):
+    """uvicorn server.app:create_app_from_env --factory"""
+    env = os.environ if env is None else env
+
+    def value(name):
+        return (env.get(name) or '').strip()
+
+    def number(name, default):
+        try:
+            return max(0, int(value(name) or default))
+        except ValueError:
+            return default
+
+    on_vercel = bool(value('VERCEL'))
+    backends = providers.from_env(env)
+    if value('RECOURSE_MODEL'):
+        backends.insert(0, generator.HFBackend(value('RECOURSE_MODEL')))
+    return create_app(
+        backend=backends, access_code=value('APP_ACCESS_CODE') or None,
+        origins=[o.strip() for o in value('RECOURSE_ORIGINS').split(',') if o.strip()],
+        open_access=value('OPEN_ACCESS') == '1', serverless=on_vercel or value('RECOURSE_SERVERLESS') == '1',
+        serve_web=not on_vercel, trust_proxy=on_vercel,
+        daily_limit=number('DAILY_LIMIT', 400), daily_per_client=number('DAILY_PER_CLIENT', 40))

@@ -1,0 +1,12 @@
+# 배포 서버(Vercel)에서 설치하는 것. 이 컴퓨터에서 시험한 버전으로 고정한다
+fastapi==0.116.1
+uvicorn==0.46.0
+kiwipiepy==0.23.2
+kiwipiepy_model==0.23.0
+anthropic==0.120.0
+httpx==0.28.1
+# Colab에서 모델을 직접 돌릴 때만 필요 (Colab에는 torch, transformers가 이미 있다)
+# torch
+# transformers
+# accelerate
+# bitsandbytes

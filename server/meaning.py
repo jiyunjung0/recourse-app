@@ -1,0 +1,186 @@
+"""
+뜻이 바뀐 요약과 문제로 낼 수 없는 정답을 거르는 규칙. AI 모델 없이 Kiwi 형태소 분석으로 한다.
+
+의심스러우면 버리는 쪽으로 정했다. 그래서 맞는 요약도 버려질 수 있다 (그때는 원문 문장이 대신 쓰인다).
+뜻을 "이해"하는 것이 아니므로 다음은 잡지 못한다: 주어와 목적어가 뒤바뀐 문장, 목록에 없는 반대말,
+원인과 결과를 뒤집은 문장, 조건을 빼 버린 요약.
+"""
+import re
+
+from . import nlp
+
+# ---------- 부정 ----------
+_NEGATIONS = {
+    ('안', 'MAG'), ('못', 'MAG'), ('않', 'VX'), ('못하', 'VX'), ('없', 'VA'), ('없이', 'MAG'),
+    ('아니', 'VCN'), ('말', 'VX'), ('불가', 'NNG'), ('불가능', 'NNG'), ('불능', 'NNG'),
+}
+
+
+def has_negation(text):
+    return any((t.form, t.tag.split('-')[0]) in _NEGATIONS for t in nlp.tokens(text))
+
+
+# ---------- 반대말 ----------
+# 용언(동사·형용사)은 Kiwi가 찾은 기본형으로 비교한다
+_PREDICATE_PAIRS = [
+    ({'늘', '늘리', '늘어나'}, {'줄', '줄이', '줄어들'}),
+    ({'크'}, {'작'}),
+    ({'높'}, {'낮'}),
+    ({'많'}, {'적'}),
+    ({'길'}, {'짧'}),
+    ({'빠르'}, {'느리'}),
+    ({'강하'}, {'약하'}),
+    ({'오르'}, {'내리'}),
+]
+# 한자어는 글자가 들어 있는지로 비교한다 (Kiwi가 "우상향"을 나눠서 분석하기 때문)
+_WORD_PAIRS = [
+    ('증가', '감소'), ('상승', '하락'), ('상승', '하강'), ('우상향', '우하향'), ('촉진', '억제'),
+    ('흡수', '방출'), ('팽창', '수축'), ('확대', '축소'), ('최대', '최소'), ('이상', '이하'), ('초과', '미만'),
+    ('유리', '불리'), ('찬성', '반대'), ('허용', '금지'), ('이전', '이후'), ('내부', '외부'),
+]
+# "늘다"와 "증가"처럼 같은 방향을 나타내는 말은 서로 바꿔 쓸 수 있게 함께 센다
+_SAME_DIRECTION = {'증가': ('늘', '늘리', '늘어나'), '감소': ('줄', '줄이', '줄어들')}
+
+
+def _predicates(text):
+    return {t.form for t in nlp.tokens(text) if t.tag.split('-')[0] in ('VV', 'VA', 'XR', 'VX')}
+
+
+def _directions(text):
+    """글에 나타난 방향들. {(묶음 번호, 0 또는 1)}"""
+    found = set()
+    verbs = _predicates(text)
+    flat = nlp.squash(text)
+    for i, sides in enumerate(_PREDICATE_PAIRS):
+        for side in (0, 1):
+            if verbs & sides[side]:
+                found.add((('p', i), side))
+    for i, sides in enumerate(_WORD_PAIRS):
+        for side in (0, 1):
+            if sides[side] in flat:
+                found.add((('w', i), side))
+    # 증가/감소 <-> 늘다/줄다 를 같은 축으로 맞춘다
+    amount_p, amount_w = ('p', 0), ('w', 0)
+    for side in (0, 1):
+        if (amount_p, side) in found or (amount_w, side) in found:
+            found.update({(amount_p, side), (amount_w, side)})
+    return found
+
+
+def reversed_direction(headline, source):
+    """읽을거리에는 있고 원문에는 없는 방향이, 원문에서는 반대쪽으로만 나올 때 True"""
+    claimed, stated = _directions(headline), _directions(source)
+    for axis, side in claimed:
+        opposite = (axis, 1 - side)
+        if (axis, side) not in stated and opposite in stated and opposite not in claimed:
+            return True
+    return False
+
+
+# ---------- 수량 ----------
+_NUMBER_WORDS = {'한': '1', '두': '2', '세': '3', '네': '4', '다섯': '5', '여섯': '6', '일곱': '7', '여덟': '8',
+                 '아홉': '9', '열': '10', '수십': '수십', '수백': '수백'}
+_UNITS = {'배', '개', '년', '분', '초', '시간', '일', '주', '개월', '달', '명', '회', '번', '원', '점', '살', '세', '도', '가지', '단계', '퍼센트'}
+
+
+def quantities(text):
+    """{(수, 단위)} 와 '절반'. 예: "4배" -> ('4','배'), "두 배" -> ('2','배')"""
+    out = set()
+    toks = nlp.tokens(text)
+    for current, following in zip(toks, toks[1:]):
+        tag = current.tag.split('-')[0]
+        number = None
+        if tag == 'SN':
+            number = current.form.replace(',', '')
+        elif tag in ('MM', 'NR') and current.form in _NUMBER_WORDS:
+            number = _NUMBER_WORDS[current.form]
+        if number is not None and following.form in _UNITS:
+            out.add((number, following.form))
+    if '절반' in nlp.squash(text):
+        out.add(('절반', ''))
+    return out
+
+
+def new_quantity(headline, source):
+    return bool(quantities(headline) - quantities(source))
+
+
+# ---------- 낱말의 출처 ----------
+_FLIPPING_PREFIXES = ('부', '비', '불', '무', '미', '반', '역', '탈')
+_REFERENCE = re.compile(r'^(이|그|이러한|이런|그러한|그런|해당|이는|이를|이때|이것|그것|이와|이로|이후|따라서|또한|즉|다만|하지만|그러나)(\s|는|은|을|를|의|에|로|,)')
+
+
+def context_of(sentences, number):
+    """근거 문장. 앞 문장을 가리키며 시작하면("이 법칙", "해당 과정") 앞의 두 문장까지 함께 본다."""
+    index = number - 1
+    start = max(0, index - 2) if _REFERENCE.match(sentences[index]) else index
+    return ' '.join(sentences[start:index + 1])
+
+
+def check_words(headline, sentences, number):
+    """(버리는 이유 또는 None, 원문 어디에도 없는 낱말 목록). number는 근거 문장 번호 하나 또는 여러 개."""
+    numbers = number if isinstance(number, list) else [number]
+    context = nlp.squash(' '.join(context_of(sentences, n) for n in numbers))
+    document = nlp.squash(' '.join(sentences))
+    found = nlp.nouns(headline)
+    new_words = []
+    for form, tag in found:
+        word = nlp.squash(form)
+        if word in context:
+            continue
+        # "교감" -> "부교감"처럼 원문 낱말 앞에 뜻을 바꾸는 글자를 붙인 경우
+        if len(word) >= 3 and word[0] in _FLIPPING_PREFIXES and word[1:] in context:
+            return '원문 낱말에 뜻을 바꾸는 접두사가 붙음', new_words
+        if tag in nlp.NAME_TAGS:
+            return '근거 문장에 없는 이름이나 용어', new_words
+        if word in document:
+            return '다른 문장의 낱말을 섞음', new_words
+        new_words.append(form)
+    if found and len(new_words) * 2 > len(found):
+        return '원문에 없는 낱말이 너무 많음', new_words
+    return None, new_words
+
+
+def check_meaning_of(headline, sources):
+    """AI가 쓴 문장이 근거 문장들과 어긋나 보이면 이유를 돌려준다."""
+    negated = has_negation(headline)
+    stated = [has_negation(s) for s in sources]
+    # 근거에 없는 부정이 생겼거나, 근거가 모두 부정인데 부정이 사라진 경우
+    if (negated and not any(stated)) or (not negated and all(stated)):
+        return '긍정과 부정이 원문과 다름'
+    source = ' '.join(sources)
+    if reversed_direction(headline, source):
+        return '늘고 줄기 같은 방향이 원문과 반대'
+    if new_quantity(headline, source):
+        return '원문에 없는 수량 표현'
+    return None
+
+
+# ---------- 빈칸 정답 ----------
+_NOUNISH = {'NNG', 'NNP', 'NNB', 'NR', 'SN', 'SL', 'SH', 'XSN', 'XR', 'SW'}
+_INSIDE = _NOUNISH | {'XPN', 'JKG', 'JC', 'SP', 'SS', 'SO', 'SSO', 'SSC', 'MM'}
+_CONTENT = {'NNG', 'NNP', 'NR', 'SN', 'SL', 'SH'}
+# 어느 문장에나 들어가서 빈칸으로 내면 답이 하나로 떠오르지 않는 말
+_GENERIC = {
+    '과정', '방법', '이유', '내용', '결과', '특징', '역할', '기능', '종류', '부분', '상태', '현상', '문제', '경우',
+    '사실', '정도', '의미', '관계', '영향', '대상', '목적', '설명', '때문', '바탕', '기준'
+}
+
+
+def check_answer(sentence, start, answer):
+    """문제의 정답으로 낼 수 없으면 이유를 돌려준다. (answer는 sentence의 start 위치에 있다)"""
+    end = start + len(answer)
+    inside = [t for t in nlp.tokens(sentence) if t.start < end and t.start + t.len > start and t.len > 0]
+    tags = [t.tag.split('-')[0] for t in inside]
+    if not inside:
+        return '정답을 분석할 수 없음'
+    if inside[0].form in ('이', '그', '저', '해당', '이러한', '그러한') and tags[0] in ('MM', 'NP', 'NNG'):
+        return '앞의 말을 가리키는 정답'
+    if tags[-1] not in _NOUNISH or any(tag not in _INSIDE for tag in tags):
+        return '정답이 명사가 아님'
+    if not any(tag in _CONTENT for tag in tags):
+        return '정답이 명사가 아님'
+    squashed = nlp.squash(answer)
+    if squashed in _GENERIC or squashed in nlp.COMMON_WORDS:
+        return '어디에나 들어가는 말'
+    return None

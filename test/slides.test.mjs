@@ -1,0 +1,107 @@
+// 시험용 슬라이드는 직접 쓴 짧은 글이다 (실제 강의 자료를 넣지 않는다)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+globalThis.window = globalThis;
+await import('../public/slides.js');
+await import('../public/course.js');
+await import('../public/headlines.js');
+const S = globalThis.Slides;
+
+const page = (n, ...lines) => `[${n}쪽]\n${lines.join('\n')}`;
+const DECK = [
+    page(1, 'Introduction to Plant Biology'),
+    page(2, 'Basic Terms', '• stomata: small pores that control gas exchange on a leaf', '• xylem: tissue that carries water from the roots upward',
+        '• for example: a cactus opens them at night', '2', 'Source: www.example.org/botany'),
+    page(3, 'Photosynthesis goals', '• Capture light', '• Fix carbon', '• Release oxygen', '3'),
+    page(4, 'Transpiration', '• Water leaves the plant through open pores and pulls more water up the stem', '• Transpiration rises on hot, dry and windy days'),
+    page(5, 'Why do leaves fall?', '• Think about it', '• Discuss with a partner', '• Share your answer'),
+    page(6, 'Summary', '• Terms', '• Goals', '• Water movement'),
+    page(7, 'Light reactions', '• Happen in the thylakoid membrane of the chloroplast'),
+    page(8, 'Light reactions', '• Produce ATP and NADPH for the next stage of the process', '• Need a steady supply of water'),
+].join('\n');
+
+const byAnswer = (cards, answer) => cards.find((c) => c.answer === answer);
+
+test('영어와 한글을 구별하고, 슬라이드와 줄글을 구별한다', () => {
+    assert.ok(S.isEnglish(DECK));
+    assert.ok(!S.isEnglish('세종은 훈민정음을 창제하고 반포하였다. DNA는 유전 정보를 담는다.'));
+    assert.ok(S.isSlides(DECK));
+    assert.ok(!S.isSlides('Plants make sugar from light.\nThe process releases oxygen into the air.\nIt happens in chloroplasts.'));
+});
+test('"용어: 뜻"은 뜻을 보고 용어를 맞히는 문제가 되고, 근거와 쪽 번호가 붙는다', () => {
+    const cards = S.cards(DECK);
+    const xylem = byAnswer(cards, 'xylem');
+    assert.deepEqual([xylem.kind, xylem.page, xylem.title], ['term', 2, 'Basic Terms']);
+    assert.equal(xylem.text, 'tissue that carries water from the roots upward');
+    assert.ok(xylem.sentence.includes('xylem: tissue'));
+    assert.ok(byAnswer(cards, 'stomata'));
+    assert.ok(!cards.some((c) => /for example|Source/i.test(c.answer)), '머리말과 출처는 용어가 아니다');
+});
+test('출처, 주소, 쪽 끝의 번호는 문제와 읽을거리에 들어가지 않는다', () => {
+    const everything = JSON.stringify([S.cards(DECK), S.readings(DECK)]);
+    assert.ok(!/www|Source/.test(everything));
+    assert.ok(!S.parse(DECK).some((s) => s.items.some((i) => /^\d+$/.test(i))));
+});
+test('본문 가운데의 숫자 줄은 지우지 않는다', () => {
+    const [slide] = S.parse(page(1, 'Census', '• Population', '1950', '• Growth rate', '• Median age'));
+    assert.ok(slide.items.join(' ').includes('1950'));
+});
+test('짧은 항목들은 목록 떠올리기, 개념이 제목인 쪽은 설명 → 개념이 된다', () => {
+    const cards = S.cards(DECK);
+    const list = cards.find((c) => c.kind === 'list' && c.title === 'Photosynthesis goals');
+    assert.deepEqual(list.answer.split('\n'), ['Capture light', 'Fix carbon', 'Release oxygen']);
+    const concept = byAnswer(cards, 'Transpiration');
+    assert.equal(concept.kind, 'concept');
+    assert.ok(!/transpir/i.test(concept.text), concept.text);
+});
+test('질문 제목과 요약 쪽은 문제로 내지 않고, 같은 제목의 이어진 쪽은 합친다', () => {
+    const cards = S.cards(DECK);
+    assert.ok(!cards.some((c) => /Why do leaves|Summary/.test(c.title)));
+    const light = S.parse(DECK).filter((s) => s.title === 'Light reactions');
+    assert.equal(light.length, 1);
+    assert.equal(light[0].items.length, 3);
+});
+test('설명에 정답의 다른 꼴이 있어도 가린다', () => {
+    const [card] = S.cards(page(1, 'Terms', '• Accessibility: how accessible a product is to many people', '• Safety: avoiding harm to the people using it',
+        '• Utility: having the right functions', '• Memory: remembering how to use it', '• Speed: how fast a task is done'));
+    assert.equal(card.answer, 'Accessibility');
+    assert.ok(!/access/i.test(card.text), card.text);
+});
+test('문제가 많으면 20개까지, 뜻→용어를 먼저 고르고 자료 순서로 보여 준다', () => {
+    const many = Array.from({ length: 30 }, (_, i) => page(i + 1, `Topic group ${i}`, '• alpha item', '• beta item', '• gamma item')).join('\n')
+        + '\n' + page(31, 'Keywords', '• osmosis: water moving across a membrane', '• turgor: pressure that keeps a cell firm', '• one more', '• two more', '• three more');
+    const cards = S.cards(many);
+    assert.equal(cards.length, 20);
+    assert.deepEqual(cards.slice(-2).map((c) => c.answer), ['osmosis', 'turgor']);
+    assert.deepEqual(cards.map((c) => c.page), [...cards.map((c) => c.page)].sort((a, b) => a - b));
+});
+test('쪽 구분이 없는 붙여넣기도 제목 줄을 기준으로 나눈다', () => {
+    const text = 'Cell parts\n• nucleus: holds the genetic material\n• ribosome: builds proteins from amino acids\nCell goals\n• Grow\n• Divide\n• Repair';
+    assert.deepEqual(S.parse(text).map((s) => s.title), ['Cell parts', 'Cell goals']);
+    assert.equal(S.cards(text).length, 3);
+});
+test('영어 줄글: 흔한 말과 의문문은 빼고, 빈칸을 채우면 원문이 된다', () => {
+    const sentences = ['Chlorophyll absorbs mostly red and blue light in the leaf.', 'Which of these would you choose for your own garden?',
+        'The mitochondria release energy that the whole cell can use.', 'This is something that people often want.'];
+    const quiz = S.englishQuiz(sentences, 20);
+    assert.ok(quiz.length >= 2);
+    for (const q of quiz) {
+        assert.equal(q.text.replace('____', q.answer), q.sentence);
+        assert.ok(!/^(which|this|that|would|something|people|often|want)$/i.test(q.answer), q.answer);
+        assert.ok(!q.sentence.endsWith('?'));
+    }
+});
+test('큰 슬라이드 자료는 쪽을 자르지 않고 묶음으로 나눈다', () => {
+    const deck = Array.from({ length: 120 }, (_, i) => page(i + 1, `Heading ${i}`, ...Array.from({ length: 5 }, (_, k) => `• item ${i}-${k} describes one part of the topic in a short line`))).join('\n');
+    const parts = globalThis.Course.splitParts(deck);
+    assert.ok(parts.length >= 3);
+    assert.ok(parts.every((p) => /^\[\d+쪽\]\n/.test(p)), '묶음은 쪽의 처음에서 시작한다');
+    assert.equal(parts.join('\n').replace(/\s/g, ''), deck.replace(/\s/g, ''));
+});
+test('앱의 문제 만들기: 슬라이드면 구조 문제, 읽을거리는 쪽별 정리', () => {
+    const quiz = globalThis.Headlines.quiz({ material: DECK });
+    assert.ok(quiz.some((q) => q.kind === 'term' && q.answer === 'stomata'));
+    const reads = globalThis.Headlines.build({ material: DECK });
+    assert.ok(reads.some((h) => h.headline === 'Basic Terms' && h.full.includes('stomata')));
+    assert.ok(quiz.every((q) => reads.some((h) => h.full === q.sentence)), '문제의 근거는 읽을거리에 있다');
+});

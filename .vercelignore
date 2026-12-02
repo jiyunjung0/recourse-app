@@ -1,0 +1,17 @@
+# 올리지 않는 것 (시험, 예전 코드, 그림, 비밀 값)
+test/
+colab/
+legacy_claude_js/
+usage_log/
+node_modules/
+.netlify/
+__pycache__/
+.env
+.env.*
+netlify.toml
+package.json
+server/test_server.py
+/*.png
+tools/
+ai_check_result/
+ai_check_result_before/

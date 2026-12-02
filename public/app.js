@@ -1,0 +1,2066 @@
+/*
+ 리코스 앱 화면.
+ 일정과 회차별 자료를 고르는 규칙은 course.js에 있고, 여기서는 화면과 저장만 다룬다.
+ 자료와 진행 상태는 이 기기(localStorage)에 저장한다.
+ 자료를 추가할 때 FastAPI 서버(server.js)가 연결되어 있으면 서버에서 만들고, 아니면 브라우저의 규칙 방식으로 만든다.
+*/
+(function () {
+    if (!window.ReadAd || !window.Headlines || !window.Course) return;
+
+    var MAX_TEXT = 100000;   // 한 번에 넣는 자료. 길면 Course.splitParts가 서버 한도(12,000자) 안의 묶음으로 나눈다
+    var DOW = ['일', '월', '화', '수', '목', '금', '토'];
+
+    function $(id) { return document.getElementById(id); }
+    function el(tag, cls, text) {
+        var n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text !== undefined) n.textContent = text;
+        return n;
+    }
+    function button(cls, text, onClick) {
+        var b = el('button', cls, text);
+        b.type = 'button';
+        if (onClick) b.addEventListener('click', onClick);
+        return b;
+    }
+    function pad(n) { return n < 10 ? '0' + n : '' + n; }
+    function ymd(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+    function md(s) { var p = s.split('-'); return (+p[1]) + '/' + (+p[2]); }
+    function mdw(s) { var p = s.split('-'); return md(s) + ' (' + DOW[new Date(+p[0], +p[1] - 1, +p[2]).getDay()] + ')'; }
+
+    var today = '';
+    function setToday() {
+        var now = new Date();
+        today = ymd(now);
+        $('appDate').textContent = (now.getMonth() + 1) + '월 ' + now.getDate() + '일 ' + DOW[now.getDay()] + '요일';
+    }
+
+    // ---------- 저장 ----------
+    function save(entry) {
+        var copy = Object.assign({}, entry);
+        delete copy.token;
+        ReadAd.saveLocalEntry(entry.token, copy);
+    }
+    function loadEntries() {
+        return ReadAd.listEntries().map(function (e) {
+            if (!e.plan) {
+                e.plan = Course.createPlan(e.created || today, e.exam_date);
+                e.memory = {};
+                e.sessions = 0;
+                save(e);
+            }
+            return e;
+        });
+    }
+    function findEntry(token) { return loadEntries().filter(function (e) { return e.token === token; })[0]; }
+
+    // ---------- 과목과 단원 ----------
+    // 저장 항목 하나 = 단원 하나(큰 자료면 한 묶음). 단원마다 일정이 따로 있고, group이 같으면 한 과목이다
+    function courseTitle(e) { return e.unit ? e.subject + ' · ' + e.unit : e.subject; }
+    function groupKey(e) { return e.group || e.token; }
+    function membersOf(e) {
+        var key = groupKey(e);
+        return loadEntries().filter(function (x) { return groupKey(x) === key; });
+    }
+    // 과목별로 묶는다. 목록의 순서는 유지한다
+    function byGroup(list, entryOf) {
+        var keys = [], map = {};
+        list.forEach(function (x) {
+            var key = groupKey(entryOf ? entryOf(x) : x.e);
+            if (!map[key]) { map[key] = []; keys.push(key); }
+            map[key].push(x);
+        });
+        return keys.map(function (key) { return map[key]; });
+    }
+    function roundSize(it) { return Math.min(it.quiz.length, Course.FINAL_LIMIT); }
+    function totalSize(list) { return list.reduce(function (sum, it) { return sum + roundSize(it); }, 0); }
+    // 시험까지 2일 이상 남아야 새 단원의 복습 날짜를 잡을 수 있다
+    function canAddUnit(it) { return !it.e.sample && it.st.examIn >= 2; }
+
+    function loadItems() {
+        return loadEntries().map(function (e) {
+            return { e: e, st: Course.stateOf(e.plan, e.exam_date, today), headlines: Headlines.build(e), notes: Headlines.notes(e), quiz: Headlines.quiz(e) };
+        });
+    }
+
+    function notice(text) {
+        var n = $('todayNotice');
+        n.textContent = text || '';
+        n.hidden = !text;
+    }
+
+    var MODE_TEXT = { ai: 'AI 생성 후 원문 확인', kiwi: 'Kiwi 형태소 분석 (AI 미사용)', rule: '규칙 방식 (AI 미사용)' };
+
+    // ["이유", ...] -> "이유 2, 다른 이유 1"
+    function countReasons(list) {
+        var count = {};
+        list.forEach(function (r) { count[r] = (count[r] || 0) + 1; });
+        return Object.keys(count).sort(function (a, b) { return count[b] - count[a]; }).map(function (r) { return r + ' ' + count[r]; }).join(', ');
+    }
+
+    function dateList(reviews) { return reviews.map(function (r) { return md(r.date); }).join(', '); }
+
+    // ---------- 코스 지도: 출발선 -> 체크포인트(복습 회차) -> 결승선(목표일) ----------
+    function svgEl(name, attrs, text) {
+        var n = document.createElementNS('http://www.w3.org/2000/svg', name);
+        Object.keys(attrs || {}).forEach(function (k) {
+            // var(--색)은 SVG 속성에 직접 쓸 수 없어 style로 넣는다
+            if (String(attrs[k]).indexOf('var(') === 0) n.style.setProperty(k, attrs[k]);
+            else n.setAttribute(k, attrs[k]);
+        });
+        if (text !== undefined) n.textContent = text;
+        return n;
+    }
+
+    // 날짜가 붙어 있으면 동그라미가 겹치므로 최소 간격만큼 벌린다 (순서는 유지)
+    function spread(xs, min, left, right) {
+        var out = xs.slice();
+        for (var i = 0; i < out.length; i++) out[i] = Math.max(out[i], i ? out[i - 1] + min : left + min);
+        for (var j = out.length - 1; j >= 0; j--) out[j] = Math.min(out[j], j < out.length - 1 ? out[j + 1] - min : right);
+        return out;
+    }
+
+    function courseMap(it) {
+        var e = it.e, st = it.st;
+        var start = e.created || today;
+        var D = Math.max(2, Course.daysBetween(start, e.exam_date));
+        var offset = Math.max(0, Math.min(D, Course.daysBetween(start, today)));
+        var W = 340, H = 98, padL = 25, padR = 24, y = 46;
+        function x(d) { return padL + d / D * (W - padL - padR); }
+        var xs = spread(st.items.map(function (r) { return x(Course.daysBetween(start, r.date)); }), 32, x(0), x(D) - 14);
+        function label(px, dy, text, color, size, weight) {
+            return svgEl('text', { x: px, y: y + dy, 'text-anchor': 'middle', 'font-size': size, 'font-weight': weight, fill: color }, text);
+        }
+
+        var doneAt = -1;
+        st.items.forEach(function (r, i) { if (r.state === 'done') doneAt = i; });
+        var myX = doneAt >= 0 ? xs[doneAt] : x(0);
+
+        var summary = st.items.map(function (r) { return Course.roundName(r) + ' ' + md(r.date) + (r.state === 'done' ? ' 완료' : (r.state === 'missed' ? ' 놓침' : '')); }).join(', ');
+        var svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': courseTitle(e) + ' 복습 코스: ' + summary + ', 목표일 ' + md(e.exam_date) });
+        svg.setAttribute('class', 'course-svg');
+        svg.appendChild(svgEl('line', { x1: x(0), x2: x(D), y1: y, y2: y, stroke: 'var(--track)', 'stroke-width': 5, 'stroke-linecap': 'round' }));
+        svg.appendChild(svgEl('line', { x1: x(0), x2: myX, y1: y, y2: y, stroke: 'var(--mid)', 'stroke-width': 5, 'stroke-linecap': 'round' }));
+        svg.appendChild(svgEl('circle', { cx: x(0), cy: y, r: 4.5, fill: 'var(--mid)' }));
+
+        var todayOnPoint = false;
+        st.items.forEach(function (r, i) {
+            var done = r.state === 'done', missed = r.state === 'missed', now = r.date === today && !done;
+            if (r.date === today) todayOnPoint = true;
+            var circle = svgEl('circle', {
+                cx: xs[i], cy: y, r: 9, 'stroke-width': 2.2,
+                fill: done ? 'var(--mid)' : (now ? 'var(--mid)' : (missed ? 'var(--warn-soft)' : '#ffffff')),
+                stroke: done || now ? 'var(--mid)' : (missed ? 'var(--warn)' : 'var(--pin)')
+            });
+            if (missed) circle.setAttribute('stroke-dasharray', '3.4 2.6');
+            if (now) svg.appendChild(svgEl('circle', { cx: xs[i], cy: y, r: 13, fill: 'none', stroke: 'var(--mid)', 'stroke-width': 1.4, opacity: 0.35 }));
+            svg.appendChild(circle);
+            if (done) svg.appendChild(svgEl('path', { d: 'M' + (xs[i] - 4) + ' ' + y + ' l3 3.2 l5.4 -6', fill: 'none', stroke: '#ffffff', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+            svg.appendChild(label(xs[i], 28, r.final ? '최종' : (i + 1) + '차', now ? 'var(--accent)' : (missed ? 'var(--warn-ink)' : 'var(--ink)'), 11.5, 700));
+            svg.appendChild(label(xs[i], 43, r.date === today ? '오늘' : (missed ? '놓침' : md(r.date)), r.date === today ? 'var(--accent)' : (missed ? 'var(--warn-ink)' : 'var(--sub)'), 10.5, r.date === today ? 800 : 500));
+        });
+
+        // 오늘이 복습일이 아니면 길 위의 짧은 눈금으로 위치를 보여 준다
+        // 체크포인트와 너무 가까우면 글자가 겹치므로 그리지 않는다
+        var tx = x(offset);
+        if (!todayOnPoint && !xs.some(function (v) { return Math.abs(v - tx) < 24; })) {
+            svg.appendChild(svgEl('line', { x1: tx, x2: tx, y1: y - 7, y2: y + 7, stroke: 'var(--ink)', 'stroke-width': 2, 'stroke-linecap': 'round' }));
+            svg.appendChild(label(tx, 28, '오늘', 'var(--ink)', 10.5, 800));
+        }
+
+        // 결승선(목표일): 작은 깃발. 펫이 깃발 옆까지 오면 글자가 가려지므로 깃발만 둔다
+        var fx = x(D);
+        svg.appendChild(svgEl('line', { x1: fx, x2: fx, y1: y - 20, y2: y + 4, stroke: 'var(--ink)', 'stroke-width': 1.8, 'stroke-linecap': 'round' }));
+        svg.appendChild(svgEl('path', { d: 'M' + fx + ' ' + (y - 20) + ' h13 l-4 5 l4 5 h-13 z', fill: 'var(--mid)' }));
+        if (myX < fx - 40) svg.appendChild(svgEl('text', { x: fx + 14, y: y - 26, 'text-anchor': 'end', 'font-size': 10, 'font-weight': 800, fill: 'var(--ink)' }, '목표일 ' + md(e.exam_date)));
+
+        // 내 위치: 마지막으로 끝낸 체크포인트(원) 바로 위에 선 펫. 아직 없으면 출발점 위
+        if (window.Runner) svg.appendChild(Runner.make(myX, y - (doneAt >= 0 ? 10 : 5), 1.05));
+        return svg;
+    }
+
+    // 놓친 일정은 같은 과목에서 놓친 단원을 한꺼번에 다시 짠다
+    function replan(token) {
+        var e = findEntry(token);
+        if (!e) return;
+        var late = membersOf(e).filter(function (x) { return Course.stateOf(x.plan, x.exam_date, today).canReplan; });
+        var what = late.length > 1 ? '"' + e.subject + '"의 놓친 단원 ' + late.length + '개' : '"' + courseTitle(e) + '"';
+        if (!late.length || !confirm(what + '의 남은 복습 일정을 오늘부터 다시 짭니다. 완료한 기록은 그대로 둡니다. 진행하시겠습니까?')) return;
+        late.forEach(function (x) {
+            x.plan = Course.replan(x.plan, x.exam_date, today);
+            x.reruns = (x.reruns || 0) + 1;
+            save(x);
+        });
+        ReadAd.track('reschedule', token, '');
+        notice(late.length > 1 ? '단원 ' + late.length + '개의 일정을 다시 짰습니다.'
+            : '일정을 다시 짰습니다. 남은 복습일: ' + dateList(late[0].plan.filter(function (r) { return !r.doneOn; })));
+        render();
+        show('today');
+    }
+
+    // ---------- 오늘 탭 ----------
+    var ORDER = { due: 0, done_today: 1, waiting: 2, complete: 3, finished: 4 };
+
+    // 오늘 이 문제를 기억하고 있을 가능성 (ts-fsrs)
+    function chanceToday(record) { return window.Recall ? Recall.chance(record.card, today) : null; }
+
+    // 답한 결과를 기록한다
+    function remember(entry, q, right, sessionNo) {
+        var before = entry.memory[Course.questionKey(q)];
+        var card = window.Recall ? Recall.review(before && before.card, right, today) : undefined;
+        entry.memory = Course.recordAnswer(entry.memory, q, right, sessionNo, card);
+    }
+
+    // 그 회차에 제공할 것: 풀 문제와 진행 순서
+    function sessionPlan(e, reviews, item, quiz) {
+        return {
+            questions: Course.pickQuestions(quiz, e.memory, item.final, Course.learnRoundsLeft(reviews, item.index), chanceToday),
+            steps: Course.sessionSteps(quiz.length > 0)
+        };
+    }
+
+    var ESSAY_NAME = { explain: '설명하기', compare: '비교하기', argument: '논증 정리하기', process: '순서 말하기' };
+    function isEssay(q) { return q.kind === 'essay'; }
+
+    // 서술형이 없으면 "빈칸 N문제", 있으면 "문제 N개(서술형 k)"
+    function questionLabel(quiz) {
+        var essays = quiz.filter(isEssay).length;
+        return essays ? '문제 ' + quiz.length + '개(서술형 ' + essays + ')' : '빈칸 ' + quiz.length + '문제';
+    }
+    function readingLabel(it) {
+        return it.notes.length ? '복습 정리 ' + it.notes.length + '묶음' : '읽을거리 ' + it.headlines.length + '개';
+    }
+
+    function taskText(it, item) {
+        var p = sessionPlan(it.e, it.st.items, item, it.quiz);
+        if (p.steps[0] === 'read') return readingLabel(it) + ' 읽기';
+        return questionLabel(p.questions) + ' → 틀린 부분만 다시 보고 다시 풀기';
+    }
+
+    function resultText(result) {
+        if (!result) return '';
+        return result.n ? result.n + '문제 중 ' + result.right + '문제 기억' : '읽기 완료';
+    }
+
+    // inDetail: 코스 상세 화면 안에서는 상세로 가는 링크를 빼고, 미리 보기는 아래 목록에 둔다
+    function courseCard(it, inDetail) {
+        var e = it.e, st = it.st;
+        var card = el('article', 'course-card ' + st.kind);
+
+        var head = el('div', 'cc-head');
+        var name = el('div', 'cc-name');
+        name.appendChild(el('h2', '', courseTitle(e)));
+        if (e.sample) name.appendChild(el('span', 'cc-tag', '샘플'));
+        head.appendChild(name);
+        head.appendChild(el('span', 'cc-dday', st.examIn > 0 ? 'D-' + st.examIn : (st.examIn === 0 ? 'D-DAY' : '종료')));
+        card.appendChild(head);
+
+        if (st.kind !== 'finished') card.appendChild(courseMap(it));
+
+        var title, body;
+        if (st.kind === 'due') {
+            title = (st.current.state === 'missed' ? '밀린 ' : '오늘 ') + Course.roundName(st.current);
+            body = taskText(it, st.current);
+        } else if (st.kind === 'done_today') {
+            var last = st.items.filter(function (r) { return r.doneOn === today; }).pop();
+            title = Course.roundName(last) + ' 완료';
+            body = resultText(last.result) + (st.next ? ' · 다음 복습 ' + mdw(st.next.date) : '');
+        } else if (st.kind === 'waiting') {
+            title = '다음 복습 ' + mdw(st.next.date);
+            body = Course.roundName(st.next) + ' · ' + taskText(it, st.next);
+        } else if (st.kind === 'complete') {
+            title = '모든 복습을 마쳤습니다';
+            body = '목표일 ' + mdw(e.exam_date);
+        } else {
+            title = '목표일이 지난 코스입니다';
+            body = '목표일 ' + mdw(e.exam_date);
+        }
+        var task = el('div', 'cc-task');
+        task.appendChild(el('strong', '', title));
+        task.appendChild(el('p', '', body));
+        card.appendChild(task);
+
+        // 만든 직후처럼 아직 복습한 적이 없고 복습일이 오지 않았으면, 바로 풀어 볼 수 있는 버튼을 둔다
+        var firstTry = st.kind === 'waiting' && !e.sessions && it.quiz.length > 0;
+        if (st.kind === 'due') card.appendChild(button('btn block', '복습 시작', function () { startSession(e.token); }));
+        else if (firstTry) card.appendChild(button('btn ghost block', '지금 한 번 풀어 보기', function () { startPractice(e.token); }));
+
+        var links = el('div', 'cc-links');
+        if (st.canReplan) {
+            links.appendChild(el('span', 'cc-missed', '놓친 복습 ' + st.missed + '회'));
+            links.appendChild(button('text-btn', '남은 일정 다시 짜기', function () { replan(e.token); }));
+        }
+        if (!inDetail) {
+            if (canAddUnit(it)) links.appendChild(button('text-btn', '+ 단원 추가', function () { openAddUnit(e.token); }));
+            if ((st.kind === 'waiting' && (!firstTry || it.notes.length)) || st.kind === 'done_today') links.appendChild(button('text-btn', it.notes.length ? '복습 정리 보기' : '읽을거리 보기', function () { startPreview(e.token); }));
+            links.appendChild(button('text-btn more', '일정·자료 보기', function () { openCourse(e.token); }));
+        }
+        if (links.childNodes.length) card.appendChild(links);
+        return card;
+    }
+
+    function progressBar(label, value, pct) {
+        var row = el('div', 'pg-row');
+        var top = el('div', 'pg-top');
+        top.appendChild(el('span', '', label));
+        top.appendChild(el('strong', '', value));
+        var bar = el('div', 'pg-bar');
+        var fill = el('span');
+        fill.style.width = Math.max(0, Math.min(100, pct)) + '%';
+        bar.appendChild(fill);
+        row.appendChild(top);
+        row.appendChild(bar);
+        return row;
+    }
+
+    // 날짜별로 남은 복습, 끝낸 복습, 놓친 복습, 목표일을 모은다 (일주일 줄과 달력이 같이 쓴다)
+    function scheduleDays(items) {
+        var days = {};
+        function at(date) { return days[date] || (days[date] = emptyDay()); }
+        items.forEach(function (it) {
+            it.st.items.forEach(function (r) {
+                var isNow = it.st.current && it.st.current.id === r.id;
+                var one = { token: it.e.token, group: groupKey(it.e), course: it.e.subject, subject: courseTitle(it.e), name: Course.roundName(r), count: roundSize(it) };
+                if (r.doneOn) { at(r.doneOn).done.push(one); return; }
+                // 놓친 회차는 원래 날짜에 남기고, 그중 지금 할 것은 오늘에도 올린다
+                if (r.date < today) at(r.date).missed.push(one);
+                if (it.st.kind === 'finished' || (r.date < today && !isNow)) return;
+                at(isNow ? today : r.date).reviews.push(Object.assign({}, one, { name: (isNow && r.state === 'missed' ? '밀린 ' : '') + one.name }));
+            });
+            var exams = at(it.e.exam_date).exams;
+            if (!exams.some(function (x) { return x.group === groupKey(it.e); })) exams.push({ token: it.e.token, group: groupKey(it.e), subject: it.e.subject });
+        });
+        return days;
+    }
+    function emptyDay() { return { reviews: [], done: [], missed: [], exams: [] }; }
+
+    // 화면 읽기 도구와 설명에 쓰는 하루 요약
+    function dayText(date, info) {
+        var parts = [mdw(date)];
+        if (info.reviews.length) parts.push('복습 ' + info.reviews.length + '개');
+        if (info.done.length) parts.push('완료 ' + info.done.length + '개');
+        if (info.missed.length) parts.push('놓침 ' + info.missed.length + '개');
+        if (info.exams.length) parts.push('목표일');
+        if (parts.length === 1) parts.push('복습 없음');
+        return parts.join(', ');
+    }
+
+    // 앞으로 7일: 복습이 있는 날은 점, 목표일은 "목표", 오늘 끝냈으면 체크
+    function renderWeek(items) {
+        var box = $('weekStrip');
+        box.innerHTML = '';
+        box.hidden = !items.length;
+        if (!items.length) return;
+        var days = scheduleDays(items);
+        var doneToday = items.some(function (it) { return it.st.items.some(function (r) { return r.doneOn === today; }); });
+        for (var i = 0; i < 7; i++) {
+            (function (date, first) {
+                var info = days[date] || emptyDay();
+                var p = date.split('-');
+                var weekday = DOW[new Date(+p[0], +p[1] - 1, +p[2]).getDay()];
+                var checked = first && doneToday && !info.reviews.length;
+                var cell = button('day' + (first ? ' now' : '') + (info.reviews.length ? ' has' : ''), undefined, function () { openDate(date); });
+                cell.appendChild(el('span', 'day-name', first ? '오늘' : weekday));
+                cell.appendChild(el('span', 'day-num', String(+p[2])));
+                var mark = el('span', 'day-mark');
+                if (info.reviews.length) {
+                    for (var k = 0; k < Math.min(3, info.reviews.length); k++) mark.appendChild(el('i'));
+                } else if (checked) mark.appendChild(el('b', '', '✓'));
+                else if (info.exams.length) mark.appendChild(el('b', '', '목표'));
+                cell.appendChild(mark);
+                cell.disabled = !info.reviews.length && !info.exams.length;
+                cell.setAttribute('aria-label', mdw(date) + (info.reviews.length ? ', 복습 ' + info.reviews.length + '개' : (checked ? ', 복습 완료' : ', 복습 없음')) + (info.exams.length ? ', 목표일' : ''));
+                box.appendChild(cell);
+            })(Course.addDays(today, i), i === 0);
+        }
+    }
+
+    function openDate(date) {
+        pickDate(date);
+        show('materials');
+    }
+
+    function ddayText(examIn) { return examIn > 0 ? 'D-' + examIn : (examIn === 0 ? 'D-DAY' : '종료'); }
+
+    function rowText(it) {
+        var st = it.st;
+        if (st.kind === 'due') return (st.current.state === 'missed' ? '밀린 ' : '오늘 ') + Course.roundName(st.current);
+        if (st.kind === 'done_today') return '오늘 완료' + (st.next ? ' · 다음 ' + mdw(st.next.date) : '');
+        if (st.kind === 'waiting') return '다음 복습 ' + mdw(st.next.date) + ' · ' + Course.roundName(st.next);
+        return st.kind === 'complete' ? '모든 복습 완료' : '목표일이 지난 코스';
+    }
+
+    // 목록 한 줄: 과목, 다음에 할 일, 회차 진행 점. 누르면 코스 상세
+    function courseRow(it) {
+        var st = it.st;
+        var row = button('row course-row', undefined, function () { openCourse(it.e.token); });
+        var main = el('span', 'row-main');
+        main.appendChild(el('strong', '', courseTitle(it.e)));
+        main.appendChild(el('span', 'row-sub', rowText(it) + (st.canReplan ? ' · 놓친 복습 ' + st.missed + '회' : '')));
+        var dots = el('span', 'row-dots');
+        st.items.forEach(function (r) { dots.appendChild(el('i', r.state === 'done' ? 'ok' : (r.state === 'missed' ? 'miss' : (r.state === 'today' ? 'now' : '')))); });
+        main.appendChild(dots);
+        row.appendChild(main);
+        row.appendChild(el('span', 'cc-dday', ddayText(st.examIn)));
+        row.appendChild(el('span', 'row-arrow', '›'));
+        return row;
+    }
+
+    // 같은 과목의 단원이 여럿이면 목록에서는 한 줄로. 누르면 그 과목의 단원 목록이 있는 상세로 간다
+    // shown: 위 큰 카드에 이미 나온 과목들. 같은 과목의 나머지 단원은 "다른 단원"으로 적는다
+    function groupRow(list, shown) {
+        if (list.length === 1) return courseRow(list[0]);
+        var first = list[0];
+        var due = list.filter(function (i) { return i.st.kind === 'due'; });
+        var coming = list.filter(function (i) { return i.st.next; }).sort(function (a, b) { return a.st.next.date.localeCompare(b.st.next.date); });
+        var text;
+        if (due.length) text = '오늘 복습 ' + due.length + '개 · ' + totalSize(due) + '문제';
+        else if (coming.length) {
+            var same = coming.filter(function (i) { return i.st.next.date === coming[0].st.next.date; });
+            text = '다음 복습 ' + mdw(coming[0].st.next.date) + ' · ' + same.length + '개 · ' + totalSize(same) + '문제';
+        } else text = first.st.kind === 'finished' ? '목표일이 지난 코스' : '모든 복습 완료';
+        var row = button('row course-row', undefined, function () { openCourse(first.e.token); });
+        var main = el('span', 'row-main');
+        var also = (shown || []).indexOf(groupKey(first.e)) >= 0;
+        main.appendChild(el('strong', '', first.e.subject + (also ? ' (다른 단원 ' : ' (단원 ') + list.length + '개)'));
+        main.appendChild(el('span', 'row-sub', text));
+        row.appendChild(main);
+        row.appendChild(el('span', 'cc-dday', ddayText(first.st.examIn)));
+        row.appendChild(el('span', 'row-arrow', '›'));
+        return row;
+    }
+
+    // 오늘 이어서 할 복습: 누르면 바로 시작한다
+    function startRow(it) {
+        var row = button('row course-row', undefined, function () { startSession(it.e.token); });
+        var main = el('span', 'row-main');
+        main.appendChild(el('strong', '', courseTitle(it.e)));
+        main.appendChild(el('span', 'row-sub', rowText(it) + ' · ' + roundSize(it) + '문제'));
+        row.appendChild(main);
+        row.appendChild(el('span', 'row-go', '시작'));
+        return row;
+    }
+
+    function renderToday(items) {
+        var active = items.filter(function (i) { return i.st.kind !== 'finished'; });
+        var past = items.filter(function (i) { return i.st.kind === 'finished'; })
+            .sort(function (a, b) { return b.e.exam_date.localeCompare(a.e.exam_date); });
+        // 오늘 할 것 -> 목표일이 가까운 순
+        var sorted = active.slice().sort(function (a, b) {
+            return ORDER[a.st.kind] - ORDER[b.st.kind] || a.e.exam_date.localeCompare(b.e.exam_date);
+        });
+        var due = items.filter(function (i) { return i.st.kind === 'due'; }).length;
+        var doneToday = items.filter(function (i) { return i.st.items.some(function (r) { return r.doneOn === today; }) && i.st.kind !== 'due'; }).length;
+
+        $('todayDot').hidden = !due;
+        $('emptyToday').hidden = items.length > 0;
+        $('sampleBar').hidden = !items.some(function (i) { return i.e.sample; });
+        $('todayTitle').textContent = !items.length ? '오늘의 복습'
+            : (!active.length ? '진행 중인 코스가 없습니다' : (!due ? '오늘 할 복습이 없습니다'
+                : (due === 1 ? '오늘 할 복습이 1개 있습니다' : '오늘 복습 ' + due + '개 · ' + totalSize(sorted.filter(function (i) { return i.st.kind === 'due'; })) + '문제')));
+        renderWeek(active);
+
+        // 오늘 할 코스가 둘 이상일 때만 진행률을 보여 준다
+        var box = $('progressCard');
+        box.innerHTML = '';
+        var total = due + doneToday;
+        box.hidden = total < 2;
+        if (total > 1) box.appendChild(progressBar('오늘 복습', doneToday + ' / ' + total + '개', doneToday / total * 100));
+
+        // 큰 카드는 지금 할 코스에만. 할 것이 없으면 가장 앞선 코스 하나를 보여 주고, 나머지는 목록으로
+        var dueList = sorted.filter(function (i) { return i.st.kind === 'due'; });
+        var main = (dueList.length ? dueList : sorted).slice(0, 1);
+        var later = dueList.slice(1);
+        $('dueBox').hidden = !later.length;
+        $('dueList').innerHTML = '';
+        later.forEach(function (it) { $('dueList').appendChild(startRow(it)); });
+        var feed = $('feed');
+        feed.innerHTML = '';
+        main.forEach(function (it) { feed.appendChild(courseCard(it)); });
+        if (items.length && !active.length) {
+            var again = el('div', 'card');
+            again.appendChild(el('p', 'card-text', '다음 시험이 생기면 새 코스를 만듭니다. 지난 코스에서 목표일을 새로 정하면 같은 자료를 다시 쓸 수 있습니다.'));
+            again.appendChild(button('btn block', '새 코스 만들기', function () { openNewCourse(); }));
+            feed.appendChild(again);
+        }
+        $('pastBox').hidden = !past.length;
+        $('pastList').innerHTML = '';
+        byGroup(past).forEach(function (same) { $('pastList').appendChild(groupRow(same)); });
+
+        var rest = sorted.filter(function (i) { return main.indexOf(i) < 0 && later.indexOf(i) < 0; });
+        $('otherBox').hidden = !rest.length;
+        var list = $('otherList');
+        list.innerHTML = '';
+        var shown = main.map(function (i) { return groupKey(i.e); });
+        byGroup(rest).forEach(function (same) { list.appendChild(groupRow(same, shown)); });
+    }
+
+    // ---------- 일정 탭: 달력 ----------
+    // 달 단위로 끊지 않는다. 월말에도 다음 달 복습이 한눈에 보이게, 지난주부터 마지막 목표일까지 이어서 그린다.
+    var cal = { day: '', days: {} };
+
+    function pickDate(date) {
+        cal.day = date;
+        drawCalendar();
+    }
+
+    function drawCalendar() {
+        var range = Course.calendarRange(Object.keys(cal.days), today);
+        var months = [];
+        var grid = $('calGrid');
+        grid.innerHTML = '';
+        for (var i = 0; i < range.length; i++) {
+            var date = Course.addDays(range.start, i);
+            var month = +date.slice(5, 7), day = +date.slice(8, 10);
+            if (months.indexOf(month) < 0) months.push(month);
+            // 첫 칸과 매달 1일에는 몇 월인지 함께 적는다
+            grid.appendChild(calendarCell(date, i === 0 || day === 1 ? month + '/' + day : String(day)));
+        }
+        $('calTitle').textContent = months.map(function (m) { return m + '월'; }).join(' · ');
+        $('calToday').hidden = cal.day === today;
+        drawDay();
+    }
+
+    function calendarCell(date, label) {
+        var info = cal.days[date] || emptyDay();
+        var cls = 'cal-day' + (date === today ? ' today' : '') + (date === cal.day ? ' picked' : '') +
+            (date < today ? ' past' : '') + (info.exams.length ? ' exam' : '') + (info.reviews.length ? ' has' : '');
+        var cell = button(cls, undefined, function () { pickDate(date); });
+        cell.setAttribute('data-date', date);
+        cell.setAttribute('aria-pressed', String(date === cal.day));
+        cell.setAttribute('aria-label', dayText(date, info));
+        cell.appendChild(el('span', 'cal-num' + (label.indexOf('/') > 0 ? ' with-month' : ''), label));
+        var marks = el('span', 'cal-marks');
+        var list = [];
+        info.reviews.forEach(function () { list.push('plan'); });
+        info.done.forEach(function () { list.push('ok'); });
+        info.missed.forEach(function () { list.push('miss'); });
+        list.slice(0, 3).forEach(function (kind) { marks.appendChild(el('i', kind)); });
+        cell.appendChild(marks);
+        cell.appendChild(el('span', 'cal-goal', info.exams.length ? '목표' : ''));
+        return cell;
+    }
+
+    // 고른 날의 복습. 누르면 그 코스로 간다
+    function drawDay() {
+        var date = cal.day;
+        var info = cal.days[date] || emptyDay();
+        var questions = info.reviews.reduce(function (sum, v) { return sum + v.count; }, 0);
+        $('dayTitle').textContent = (date === today ? '오늘 ' : '') + mdw(date) + (questions ? ' · ' + questions + '문제' : '');
+        var list = $('dayList');
+        list.innerHTML = '';
+        function add(cls, text, token) {
+            var li = el('li');
+            li.appendChild(button('agenda-item ' + cls, text, function () { openCourse(token); }));
+            list.appendChild(li);
+        }
+        // 같은 과목의 단원이 여럿이면 한 줄로 합쳐 보여 준다
+        function addGroups(cls, values, tail) {
+            byGroup(values, function (v) { return v; }).forEach(function (same) {
+                var count = same.reduce(function (sum, v) { return sum + v.count; }, 0);
+                var text = same.length > 1 ? same[0].course + ' · 단원 ' + same.length + '개' : same[0].subject + ' · ' + same[0].name;
+                add(cls, text + tail + (cls === 'plan' && count ? ' · ' + count + '문제' : ''), same[0].token);
+            });
+        }
+        addGroups('plan', info.reviews, '');
+        addGroups('ok', info.done, ' 완료');
+        addGroups('miss', info.missed, ' 놓침');
+        info.exams.forEach(function (v) { add('exam', v.subject + ' 목표일', v.token); });
+        if (!list.childNodes.length) list.appendChild(el('li', 'day-empty', '이 날은 복습이 없습니다.'));
+    }
+
+    $('calToday').addEventListener('click', function () { pickDate(today); });
+
+    function renderSchedule(items) {
+        cal.days = scheduleDays(items);
+        if (!cal.day) cal.day = today;
+        drawCalendar();
+
+        $('scheduleEmpty').hidden = items.length > 0;
+        $('scheduleBody').hidden = !items.length;
+        var box = $('materialList');
+        box.innerHTML = '';
+        if (!items.length) return;
+        var rows = el('div', 'list');
+        byGroup(items.slice().sort(function (a, b) { return ORDER[a.st.kind] - ORDER[b.st.kind] || a.e.exam_date.localeCompare(b.e.exam_date); }))
+            .forEach(function (same) { rows.appendChild(groupRow(same)); });
+        box.appendChild(rows);
+    }
+
+    // ---------- 코스 상세: 지도, 날짜, 만든 자료, 관리 ----------
+    var courseToken = '';
+    var courseMessage = '';
+
+    function openCourse(token) {
+        courseToken = token;
+        courseMessage = '';
+        if (drawCourse(loadItems())) show('course');
+    }
+
+    // 복습 날짜 목록
+    function timelineCard(it) {
+        var dates = el('div', 'card');
+        var ol = el('ol', 'timeline');
+        it.st.items.forEach(function (r) {
+            var cls = r.state === 'done' ? 'ok' : (r.state === 'missed' ? 'miss' : (r.state === 'today' ? 'late' : ''));
+            var tail = r.state === 'done' ? '  완료 · ' + resultText(r.result) : (r.state === 'missed' ? '  놓침' : (r.state === 'today' ? '  오늘' : ''));
+            ol.appendChild(el('li', cls, mdw(r.date) + '  ' + Course.roundName(r) + tail));
+        });
+        ol.appendChild(el('li', 'exam', mdw(it.e.exam_date) + '  목표일'));
+        dates.appendChild(ol);
+        return dates;
+    }
+
+    // 무엇으로 만들었는지
+    function madeCard(it) {
+        var e = it.e;
+        var made = el('div', 'card');
+        made.appendChild(el('p', 'card-title', (Headlines.TYPE_NAME[e.type] || '') + ' · ' + questionLabel(it.quiz) + ' · ' + readingLabel(it)));
+        var how = MODE_TEXT[e.mode] || MODE_TEXT.rule;
+        if (e.mode === 'ai' && e.rejected) how += ' · 원문과 맞지 않아 원문 문장으로 바꾸거나 뺀 항목 ' + e.rejected + '개';
+        if (e.note) how += ' · ' + e.note;
+        made.appendChild(el('p', 'note', how));
+        if (e.rejectedWhy) made.appendChild(el('p', 'note', '걸러낸 이유: ' + e.rejectedWhy));
+        if (!e.sample && it.quiz.length < 15) made.appendChild(el('p', 'note', '문제를 낼 문장이 적어 ' + it.quiz.length + '문제입니다. 15문제 이상이 되려면 문장이 15개 이상 필요합니다.'));
+        return made;
+    }
+
+    function validExam(exam) {
+        if (!exam) return '목표일을 선택해야 합니다.';
+        var D = Course.daysBetween(today, exam);
+        return D < 3 || D > 45 ? '목표일은 오늘로부터 3일 이후, 45일 이내여야 합니다.' : '';
+    }
+
+    // 과목명과 목표일 바꾸기. 목표일이 바뀌면 끝내지 않은 날짜를 새로 잡는다
+    function editForm(it) {
+        var e = it.e, over = it.st.kind === 'finished';
+        var form = el('form', 'card edit-form');
+        form.noValidate = true;
+        form.hidden = true;
+        function field(label, type, value) {
+            var wrap = el('label', 'field');
+            wrap.appendChild(el('span', '', label));
+            var input = el('input');
+            input.type = type;
+            input.value = value;
+            wrap.appendChild(input);
+            form.appendChild(wrap);
+            return input;
+        }
+        var name = field('과목명', 'text', e.subject);
+        name.maxLength = 40;
+        var unitName = e.unit ? field('단원 이름', 'text', e.unit) : null;
+        if (unitName) unitName.maxLength = 40;
+        var siblings = membersOf(e).length;
+        var date = field(over ? '새 목표일' : '목표일', 'date', over ? '' : e.exam_date);
+        date.min = Course.addDays(today, 3);
+        date.max = Course.addDays(today, 45);
+        form.appendChild(el('p', 'note edit-note', '목표일을 바꾸면 남은 복습 날짜를 새로 잡습니다. 완료한 기록과 틀린 문제 기록은 남습니다.'
+            + (siblings > 1 ? ' 과목명과 목표일은 이 과목의 단원 ' + siblings + '개에 함께 적용됩니다.' : '')));
+        var error = el('p', 'error');
+        error.hidden = true;
+        error.setAttribute('role', 'alert');
+        form.appendChild(error);
+        var save1 = el('button', 'btn block', '저장');
+        save1.type = 'submit';
+        form.appendChild(save1);
+        form.appendChild(button('text-btn edit-cancel', '취소', function () { form.hidden = true; }));
+        form.addEventListener('submit', function (ev) {
+            ev.preventDefault();
+            var subject = name.value.trim();
+            var exam = date.value;
+            var changed = exam !== e.exam_date;
+            var message = !subject ? '과목명 입력이 필요합니다.' : (changed || over ? validExam(exam) : '');
+            if (message) { error.textContent = message; error.hidden = false; return; }
+            membersOf(e).forEach(function (entry) {
+                entry.subject = subject;
+                if (unitName && entry.token === e.token) entry.unit = unitName.value.trim() || entry.unit;
+                if (changed) {
+                    entry.plan = Course.reschedule(entry.plan, exam, today);
+                    entry.exam_date = exam;
+                    entry.reruns = (entry.reruns || 0) + 1;
+                }
+                save(entry);
+            });
+            if (changed) ReadAd.track('reschedule', e.sample ? '' : e.token, 'exam');
+            courseMessage = changed ? '목표일을 바꾸고 복습 날짜를 새로 잡았습니다.' : '저장했습니다.';
+            render();
+            window.scrollTo(0, 0);
+        });
+        return form;
+    }
+
+    function drawCourse(items) {
+        var it = items.filter(function (i) { return i.e.token === courseToken; })[0];
+        var body = $('courseBody');
+        body.innerHTML = '';
+        if (!it) return false;
+        var e = it.e;
+
+        if (courseMessage) {
+            var said = el('p', 'notice', courseMessage);
+            said.setAttribute('role', 'status');
+            body.appendChild(said);
+        }
+        body.appendChild(courseCard(it, true));
+
+        var siblings = items.filter(function (i) { return groupKey(i.e) === groupKey(e); });
+        if (siblings.length > 1) {
+            body.appendChild(el('h2', 'group-label', e.subject + '의 단원 ' + siblings.length + '개'));
+            var unitList = el('div', 'list unit-list');
+            siblings.forEach(function (other) {
+                var row = courseRow(other);
+                if (other.e.token === e.token) { row.classList.add('current'); row.setAttribute('aria-current', 'true'); }
+                unitList.appendChild(row);
+            });
+            body.appendChild(unitList);
+        }
+
+        body.appendChild(el('h2', 'group-label', '복습 날짜'));
+        body.appendChild(timelineCard(it));
+
+        body.appendChild(el('h2', 'group-label', '만든 자료'));
+        var made = madeCard(it);
+        if (it.quiz.length) {
+            var met = it.quiz.length - Course.unseenOf(it.quiz, e.memory).length;
+            made.appendChild(el('p', 'note', '지금까지 풀어 본 문제 ' + met + ' / ' + it.quiz.length + '개'));
+        }
+        var source = el('details', 'source');
+        source.appendChild(el('summary', '', '넣은 원문 보기'));
+        source.appendChild(el('p', 'source-text', e.material));
+        made.appendChild(source);
+        body.appendChild(made);
+
+        var edit = editForm(it);
+        body.appendChild(edit);
+
+        var manage = el('div', 'list');
+        if (canAddUnit(it)) manage.appendChild(button('row action', '이 과목에 공부한 단원 추가', function () { openAddUnit(e.token); }));
+        // 오늘 복습할 코스는 문제를 먼저 풀어야 하므로 읽을거리를 두지 않는다
+        if (it.st.kind !== 'due') manage.appendChild(button('row action', it.notes.length ? '복습 정리 보기' : '읽을거리 보기', function () { startPreview(e.token); }));
+        manage.appendChild(button('row action', it.st.kind === 'finished' ? '새 목표일 정해 다시 쓰기' : '과목명·목표일 바꾸기', function () {
+            edit.hidden = false;
+            edit.scrollIntoView({ block: 'center' });
+        }));
+        function removeAll(list, message) {
+            if (!confirm(message)) return;
+            list.forEach(function (x) { ReadAd.deleteLocalEntry(x.token); });
+            show('materials');
+            render();
+        }
+        manage.appendChild(button('row action quiet', siblings.length > 1 ? '이 단원만 지우기' : '이 기기에서 지우기', function () {
+            removeAll([e], '이 기기에서 "' + courseTitle(e) + '" 자료와 복습 일정을 삭제하시겠습니까?');
+        }));
+        if (siblings.length > 1) manage.appendChild(button('row action quiet', '이 과목의 단원 ' + siblings.length + '개 모두 지우기', function () {
+            removeAll(membersOf(e), '"' + e.subject + '"의 단원 ' + siblings.length + '개와 복습 기록을 모두 삭제하시겠습니까?');
+        }));
+        body.appendChild(manage);
+        return true;
+    }
+
+    function render() {
+        var items = loadItems();
+        renderToday(items);
+        renderSchedule(items);
+        if (courseToken) drawCourse(items);
+        buildPracticeSetup();
+        hasCourse = items.length > 0;
+        drawFab();
+    }
+
+    // ---------- 복습 화면: 그 회차의 자료를 순서대로 제공 ----------
+    var S = null;
+
+    function startSession(token) {
+        var e = findEntry(token);
+        if (!e) return;
+        var st = Course.stateOf(e.plan, e.exam_date, today);
+        if (!st.current) return render();
+        var headlines = Headlines.build(e);
+        var plan = sessionPlan(e, st.items, st.current, Headlines.quiz(e));
+        S = {
+            token: token, item: st.current, subject: courseTitle(e), headlines: headlines, first: !e.sessions,
+            notes: Headlines.notes(e), material: e.material, missed: {},
+            questions: plan.questions, steps: plan.steps, step: 0,
+            sessionNo: (e.sessions || 0) + 1, queue: [], index: 0, wrong: [], right: 0, retry: false, completed: false,
+            from: current === 'session' ? 'today' : current, keywords: keywordsOf(Headlines.quiz(e))
+        };
+        notice('');
+        ReadAd.track(e.sample ? 'report_preview' : 'report_open', e.sample ? '' : token, 'app;round=' + (st.current.index + 1));
+        show('session');
+        runStep();
+    }
+
+    function startPreview(token) {
+        var e = findEntry(token);
+        if (!e) return;
+        S = {
+            token: token, preview: true, subject: courseTitle(e), headlines: Headlines.build(e),
+            notes: Headlines.notes(e), material: e.material,
+            from: current === 'ready' ? 'today' : current, keywords: keywordsOf(Headlines.quiz(e))
+        };
+        show('session');
+        screenRead();
+    }
+
+    // 나가면 들어온 화면으로 돌아간다
+    function endSession(target) {
+        courseMessage = '';
+        var back = typeof target === 'string' ? target : ((S && S.from) || 'today');
+        S = null;
+        render();
+        show(back);
+    }
+
+    var STEP_NAME = { read: '읽기', quiz: '문제', reread: '다시 보기', retry: '다시 풀기', result: '완료' };
+
+    // 지금 몇 단계인지 위에 보여 준다
+    function drawSteps(current) {
+        var box = $('sSteps');
+        box.innerHTML = '';
+        box.hidden = !!S.preview;
+        if (S.preview) return;
+        var list = S.steps.slice();
+        if (current === 'retry') list.push('retry');
+        var at = current === 'result' ? list.length : list.indexOf(current);
+        list.forEach(function (name, i) {
+            box.appendChild(el('li', i < at ? 'past' : (i === at ? 'now' : ''), STEP_NAME[name]));
+        });
+    }
+
+    function screen(label, title, step) {
+        drawSteps(step);
+        $('sLabel').textContent = S.subject + ' · ' + label;
+        $('sTitle').textContent = title;
+        $('sFoot').innerHTML = '';
+        var body = $('sBody');
+        body.innerHTML = '';
+        window.scrollTo(0, 0);
+        return body;
+    }
+
+    // 다음 단계 버튼은 화면 아래에 고정한다
+    function foot(node) { $('sFoot').appendChild(node); }
+
+    // 문장마다 빈칸 문제로 나오는 낱말
+    function keywordsOf(quiz) {
+        var map = Object.create(null);
+        quiz.forEach(function (q) { if (!isEssay(q)) (map[q.sentence] = map[q.sentence] || []).push(q.answer); });
+        return map;
+    }
+
+    // 글을 넣되 words에 있는 낱말은 <mark>로 감싼다
+    function appendMarked(node, text, words) {
+        var rest = text;
+        while (rest) {
+            var at = -1, hit = '';
+            (words || []).forEach(function (w) {
+                var i = w ? rest.indexOf(w) : -1;
+                if (i >= 0 && (at < 0 || i < at || (i === at && w.length > hit.length))) { at = i; hit = w; }
+            });
+            if (at < 0) break;
+            node.appendChild(document.createTextNode(rest.slice(0, at)));
+            node.appendChild(el('mark', '', hit));
+            rest = rest.slice(at + hit.length);
+        }
+        node.appendChild(document.createTextNode(rest));
+        return node;
+    }
+
+    function readingList(list) {
+        var ul = el('ul', 'read-list');
+        list.forEach(function (h) {
+            var li = el('li');
+            // 앞부분을 잘라 만든 읽을거리(규칙 방식)는 처음부터 문장 전체를 보여 준다
+            var shortened = !h.headline || h.full.indexOf(h.headline.replace(/…$/, '')) === 0;
+            var head = shortened ? h.full : h.headline;
+            var words = S.keywords && S.keywords[h.full];
+            var b = appendMarked(button('read-head'), head, words);
+            li.appendChild(b);
+            if (!shortened) {
+                var src = appendMarked(el('p', 'read-src', '원문: '), h.full, words);
+                src.hidden = true;
+                b.setAttribute('aria-expanded', 'false');
+                b.appendChild(el('span', 'read-more', '원문 보기'));
+                b.addEventListener('click', function () {
+                    src.hidden = !src.hidden;
+                    b.setAttribute('aria-expanded', String(!src.hidden));
+                });
+                if (h.extra && h.extra.length) {
+                    src.appendChild(el('span', 'read-extra', '원문에 없는 낱말: ' + h.extra.join(', ')));
+                }
+                li.appendChild(src);
+            }
+            ul.appendChild(li);
+        });
+        return ul;
+    }
+
+    // 근거 원문. PDF 자료면 몇 쪽인지 함께 적는다
+    function sourceLines(sources, material, words) {
+        var box = el('div', 'src-lines');
+        sources.forEach(function (s) {
+            var page = Headlines.pageOf(material, s);
+            box.appendChild(appendMarked(el('p', 'read-src', '원문' + (page ? '(' + page + '쪽)' : '') + ': '), s, words));
+        });
+        return box;
+    }
+
+    function wordsFor(point) {
+        return point.sources.reduce(function (all, s) { return all.concat((S && S.keywords && S.keywords[s]) || []); }, []);
+    }
+
+    /*
+     복습 정리의 묶음 하나. 문장을 누르면 근거 원문이 보인다.
+     hits(다시 보기): 틀린 문제의 정리 문장을 표시하고 그 원문을 펼쳐 둔다.
+    */
+    function noteCard(block, number, material, hits) {
+        var card = el('section', 'note-block');
+        card.appendChild(el('h2', 'note-title', block.title || '정리 ' + number));
+        var ul = el('ul', 'note-points');
+        block.points.forEach(function (point, i) {
+            var wrong = hits && hits[i];
+            var li = el('li', wrong ? 'hit' : '');
+            if (wrong) li.appendChild(el('span', 'note-tag', '틀린 부분'));
+            var head = appendMarked(button('note-point'), point.text, wordsFor(point));
+            li.appendChild(head);
+            var below = el('div', 'note-below');
+            if (point.verbatim) below.appendChild(el('span', 'note-tag soft', '원문 그대로'));
+            if (point.extra && point.extra.length) below.appendChild(el('span', 'read-extra', '원문에 없는 낱말: ' + point.extra.join(', ')));
+            var src = sourceLines(wrong || point.sources, material, wordsFor(point));
+            src.hidden = !wrong;
+            head.setAttribute('aria-expanded', String(!!wrong));
+            head.addEventListener('click', function () {
+                src.hidden = !src.hidden;
+                head.setAttribute('aria-expanded', String(!src.hidden));
+            });
+            below.appendChild(src);
+            li.appendChild(below);
+            ul.appendChild(li);
+        });
+        card.appendChild(ul);
+        return card;
+    }
+
+    function screenRead() {
+        var hasNotes = S.notes.length > 0;
+        var body = screen(S.preview ? (hasNotes ? '복습 정리' : '읽을거리') : Course.roundName(S.item), hasNotes ? '복습 정리' : '핵심 읽을거리', 'read');
+        if (hasNotes) body.appendChild(el('p', 'read-hint', '문장을 누르면 근거 원문이 보입니다.' + (Object.keys(S.keywords).length ? ' 굵은 낱말은 빈칸 문제로 나옵니다.' : '')));
+        else if (Object.keys(S.keywords).length) body.appendChild(el('p', 'read-hint', '굵게 표시한 낱말은 빈칸 문제로 나옵니다.'));
+        S.notes.forEach(function (block, i) { body.appendChild(noteCard(block, i + 1, S.material)); });
+        if (S.headlines.length) {
+            if (hasNotes) body.appendChild(el('h2', 'read-sub', '원문 문장'));
+            body.appendChild(readingList(S.headlines));
+        }
+        if (S.preview) {
+            body.appendChild(el('p', 'note', '읽기만 한 것은 복습 완료로 기록되지 않습니다.'));
+            foot(button('btn block', '닫기', endSession));
+            return;
+        }
+        if (S.steps[0] === 'read') {
+            foot(button('btn block', '읽기 완료', function () { completeRound(); screenResult(); }));
+            return;
+        }
+        // 문제에 나오는데 정리나 읽을거리에 없는 문장도 함께 보여 준다
+        var covered = {};
+        S.headlines.forEach(function (h) { covered[h.full] = true; });
+        S.notes.forEach(function (b) { b.points.forEach(function (p) { p.sources.forEach(function (s) { covered[s] = true; }); }); });
+        var extra = Course.reviewList(S.headlines, S.questions.filter(function (q) { return !isEssay(q) && !covered[q.sentence]; }));
+        if (extra.length) {
+            body.appendChild(el('h2', 'read-sub', '문제에 함께 나오는 문장'));
+            body.appendChild(readingList(extra));
+        }
+        foot(button('btn block', questionLabel(S.questions) + ' 풀기', startQuiz));
+    }
+
+    function questionNode(text) {
+        var parts = text.split('____');
+        var p = el('p', 'p-q');
+        p.appendChild(document.createTextNode(parts[0]));
+        p.appendChild(el('span', 'p-blank', '        '));
+        p.appendChild(document.createTextNode(parts.slice(1).join('____')));
+        return p;
+    }
+
+    /*
+     서술형 문제: 답을 적거나 말해 본 뒤 채점 기준을 열고, 내 답에 들어 있는 항목에 표시한다.
+     적은 답은 저장하지 않는다.
+    */
+    function essayBox(q, material, onChange) {
+        var card = el('div', 'p-card e-card');
+        card.appendChild(el('p', 'e-type', ESSAY_NAME[q.type] || ESSAY_NAME.explain));
+        card.appendChild(el('p', 'e-q', q.text));
+        var input = el('textarea', 'e-answer');
+        input.rows = 4;
+        input.placeholder = '답을 적거나, 소리 내어 말해 본 뒤 채점 기준을 봅니다';
+        input.setAttribute('aria-label', '내 답');
+        card.appendChild(input);
+        var check = el('div', 'e-check');
+        check.hidden = true;
+        check.appendChild(el('p', 'e-guide', '내 답에 들어 있는 내용에만 표시합니다.'));
+        var ul = el('ul', 'check-list');
+        var boxes = q.items.map(function (item) {
+            var li = el('li');
+            var label = el('label');
+            var box = el('input');
+            box.type = 'checkbox';
+            box.addEventListener('change', onChange);
+            label.appendChild(box);
+            label.appendChild(el('span', '', item.text));
+            li.appendChild(label);
+            var src = sourceLines(item.sources, material);
+            src.hidden = true;
+            var see = button('text-btn', '원문 보기', function () {
+                src.hidden = !src.hidden;
+                see.setAttribute('aria-expanded', String(!src.hidden));
+            });
+            see.setAttribute('aria-expanded', 'false');
+            li.appendChild(see);
+            li.appendChild(src);
+            ul.appendChild(li);
+            return box;
+        });
+        check.appendChild(ul);
+        card.appendChild(check);
+        return {
+            node: card,
+            reveal: function () { check.hidden = false; },
+            total: q.items.length,
+            checked: function () { return boxes.filter(function (b) { return b.checked; }).length; },
+            missed: function () { return q.items.filter(function (item, i) { return !boxes[i].checked; }); }
+        };
+    }
+
+    function screenEssay(q, body) {
+        var done = button('btn block', '', function () {
+            S.missed[Course.questionKey(q)] = box.missed();
+            answerQuestion(box.checked() === box.total);
+        });
+        function label() { done.textContent = '채점 완료 · ' + box.checked() + ' / ' + box.total; }
+        var box = essayBox(q, S.material, label);
+        body.appendChild(box.node);
+        done.hidden = true;
+        label();
+        var reveal = button('btn block', '채점 기준 보기', function () { box.reveal(); done.hidden = false; reveal.hidden = true; });
+        questionExtras(body);
+        foot(reveal);
+        foot(done);
+    }
+
+    // 다시 풀기는 그만둘 수 있고, 첫 회차의 첫 문제에서는 원하면 먼저 훑어볼 수 있다
+    function questionExtras(body) {
+        if (S.retry) body.appendChild(button('text-btn', '여기서 마치기', screenResult));
+        else if (S.first && S.index === 0) body.appendChild(button('text-btn', '먼저 훑어보고 풀기', screenRead));
+    }
+
+    function screenQuestion() {
+        var q = S.queue[S.index];
+        var body = screen(Course.roundName(S.item), S.retry ? '틀린 문제 다시 풀기' : '떠올려서 답하기', S.retry ? 'retry' : 'quiz');
+        body.appendChild(el('p', 'p-count', S.retry ? '남은 문제 ' + (S.queue.length - S.index) + '개' : (S.index + 1) + ' / ' + S.queue.length));
+        if (isEssay(q)) return screenEssay(q, body);
+        var card = el('div', 'p-card');
+        card.appendChild(questionNode(q.text));
+        var answer = el('div', 'p-answer');
+        answer.hidden = true;
+        var strong = el('p', 'p-a');
+        strong.appendChild(el('strong', '', q.answer));
+        answer.appendChild(strong);
+        answer.appendChild(el('p', 'p-full', q.sentence));
+        card.appendChild(answer);
+        body.appendChild(card);
+
+        var judge = el('div', 'p-judge');
+        judge.hidden = true;
+        judge.appendChild(button('btn ghost', '기억나지 않았습니다', function () { answerQuestion(false); }));
+        judge.appendChild(button('btn', '기억났습니다', function () { answerQuestion(true); }));
+        var reveal = button('btn block', '정답 보기', function () { answer.hidden = false; judge.hidden = false; reveal.hidden = true; });
+        questionExtras(body);
+        foot(reveal);
+        foot(judge);
+    }
+
+    function answerQuestion(right) {
+        var q = S.queue[S.index];
+        if (S.retry) {
+            if (!right) S.queue.push(q);   // 기억날 때까지 뒤에 다시 넣는다
+        } else {
+            // 처음 푼 결과만 기록한다. 바로 다시 맞힌 것은 다음 회차에서도 먼저 나온다.
+            var e = findEntry(S.token);
+            remember(e, q, right, S.sessionNo);
+            save(e);
+            if (right) S.right++; else S.wrong.push(q);
+        }
+        S.index++;
+        if (S.index < S.queue.length) return screenQuestion();
+        if (S.retry) return screenResult();
+        completeRound();
+        if (!S.wrong.length) return screenResult();
+        if (S.steps.indexOf('reread') >= 0) return nextStep();
+        startRetry();
+    }
+
+    function startRetry() {
+        S.retry = true;
+        S.queue = S.wrong.slice();
+        S.index = 0;
+        screenQuestion();
+    }
+
+    function screenReread() {
+        var body = screen(Course.roundName(S.item), '틀린 부분만 다시 보기', 'reread');
+        // 서술형은 빠뜨린 항목과 그 원문만 보여 준다
+        S.wrong.filter(isEssay).forEach(function (q) {
+            var missed = S.missed[Course.questionKey(q)] || q.items;
+            var card = el('section', 'note-block');
+            card.appendChild(el('h2', 'note-title', q.text));
+            card.appendChild(el('p', 'e-guide', '빠뜨린 내용 ' + missed.length + '개'));
+            var ul = el('ul', 'note-points');
+            missed.forEach(function (item) {
+                var li = el('li', 'hit');
+                li.appendChild(el('p', 'note-point', item.text));
+                var below = el('div', 'note-below');
+                below.appendChild(sourceLines(item.sources, S.material));
+                li.appendChild(below);
+                ul.appendChild(li);
+            });
+            card.appendChild(ul);
+            body.appendChild(card);
+        });
+        // 빈칸은 틀린 낱말이 들어 있는 정리 묶음을 보여 주고, 정리에 없으면 원문 문장을 보여 준다
+        var again = Course.reviewBlocks(S.notes, S.wrong);
+        again.blocks.forEach(function (block, i) { body.appendChild(noteCard(block, i + 1, S.material, block.hits)); });
+        if (again.loose.length) body.appendChild(readingList(Course.reviewList(S.headlines, again.loose)));
+        foot(button('btn block', '틀린 ' + S.wrong.length + '문제 다시 풀기', startRetry));
+    }
+
+    // 모든 문제를 한 번씩 풀면 그 회차를 완료로 기록한다 (읽기만 있는 회차는 읽기 완료)
+    function completeRound() {
+        if (S.completed) return;
+        S.completed = true;
+        var e = findEntry(S.token);
+        var n = S.steps.indexOf('quiz') >= 0 ? S.questions.length : 0;
+        e.plan = Course.complete(e.plan, S.item.id, today, { n: n, right: S.right });
+        e.sessions = S.sessionNo;
+        save(e);
+        ReadAd.track(e.sample ? 'report_preview' : 'report_done', e.sample ? '' : S.token, 'app;round=' + (S.item.index + 1));
+    }
+
+    function screenResult() {
+        var e = findEntry(S.token);
+        var st = Course.stateOf(e.plan, e.exam_date, today);
+        var n = S.steps.indexOf('quiz') >= 0 ? S.questions.length : 0;
+        var body = screen(Course.roundName(S.item), '복습을 마쳤습니다', 'result');
+        var card = el('div', 'card p-result');
+        var mascot = el('img', 'result-mascot');
+        mascot.src = 'icons/' + Mascot.get(window.RECOURSE_CHARACTER) + '.svg'; mascot.alt = ''; mascot.width = 64; mascot.height = 64;
+        card.appendChild(mascot);
+        card.appendChild(el('h2', 'card-title', n ? n + '문제 중 ' + S.right + '문제를 처음에 기억했습니다' : '읽을거리를 모두 읽었습니다'));
+        card.appendChild(el('p', 'card-text', S.wrong.length ? '처음에 기억나지 않은 ' + S.wrong.length + '문제는 다음 회차에서 먼저 나옵니다.' : (n ? '모두 기억했습니다.' : '')));
+        card.appendChild(el('p', 'card-text', st.next ? '다음 복습: ' + mdw(st.next.date) + ' · ' + Course.roundName(st.next) : '남은 복습 회차가 없습니다.'));
+        body.appendChild(card);
+        // 방금 끝낸 만큼 캐릭터가 앞으로 간 지도를 바로 보여 준다
+        var map = el('div', 'card result-map');
+        map.appendChild(courseMap({ e: e, st: st }));
+        body.appendChild(map);
+        // 오늘 할 복습이 더 있으면 이어서 할 수 있게 한다. 같은 과목의 단원을 먼저 권한다
+        var mine = groupKey(e);
+        var more = loadItems().filter(function (i) { return i.st.kind === 'due' && i.e.token !== e.token; })
+            .sort(function (a, b) { return (groupKey(b.e) === mine) - (groupKey(a.e) === mine); });
+        if (more.length) {
+            var follow = more[0];
+            body.appendChild(el('p', 'note', '오늘 남은 복습 ' + more.length + '개 · ' + totalSize(more) + '문제'));
+            foot(button('btn block', '이어서: ' + courseTitle(follow.e) + ' (' + roundSize(follow) + '문제)', function () { startSession(follow.e.token); }));
+        }
+        foot(button(more.length ? 'btn ghost block' : 'btn block', '오늘 화면으로', function () { endSession('today'); }));
+    }
+
+    var SCREENS = { read: screenRead, quiz: startQuiz, reread: screenReread };
+    function startQuiz() { S.queue = S.questions.slice(); S.index = 0; screenQuestion(); }
+    function runStep() { SCREENS[S.steps[S.step]](); }
+    function nextStep() { S.step++; runStep(); }
+
+    $('sExit').addEventListener('click', endSession);
+
+    // ---------- 새 코스 ----------
+    var examInput = $('aExam');
+    function setExamRange() {
+        examInput.min = Course.addDays(today, 3);
+        examInput.max = Course.addDays(today, 45);
+    }
+
+    function drawPlan(box, plan, title) {
+        box.innerHTML = '';
+        box.appendChild(el('strong', '', title));
+        var ol = el('ol');
+        plan.forEach(function (r, i) {
+            var li = el('li');
+            li.appendChild(el('span', '', i === plan.length - 1 ? '최종' : (i + 1) + '차'));
+            li.appendChild(el('b', '', mdw(r.date)));
+            ol.appendChild(li);
+        });
+        box.appendChild(ol);
+    }
+
+    function previewSchedule() {
+        var box = $('aPreview');
+        var exam = examInput.value;
+        box.hidden = !!validExam(exam);
+        if (box.hidden) { box.innerHTML = ''; return; }
+        var plan = Course.createPlan(today, exam);
+        drawPlan(box, plan, '이렇게 복습합니다 · ' + plan.length + '번');
+    }
+    examInput.addEventListener('input', previewSchedule);
+    examInput.addEventListener('change', previewSchedule);
+
+    var addStep = 1;
+    function setStep(n) {
+        addStep = n;
+        $('addStep1').hidden = n !== 1;
+        $('addStep2').hidden = n !== 2;
+        $('addNext').hidden = n !== 1;
+        $('addSubmit').hidden = n !== 2;
+        Array.prototype.forEach.call($('aSteps').children, function (li, i) {
+            li.className = i + 1 < n ? 'past' : (i + 1 === n ? 'now' : '');
+        });
+        if (n === 2) {
+            var plan = Course.createPlan(today, examInput.value);
+            $('aSummary').textContent = $('aSubject').value.trim() + ' · 목표일 ' + mdw(examInput.value) + ' · '
+                + (unitTarget ? '이 단원 ' : '') + '복습 ' + plan.length + '번';
+        }
+        clearAddError();
+        window.scrollTo(0, 0);
+    }
+    function firstStepError() {
+        return !$('aSubject').value.trim() ? '과목명 입력이 필요합니다.' : validExam(examInput.value);
+    }
+    function goNext() {
+        var message = firstStepError();
+        if (message) return failAdd(message);
+        setStep(2);
+    }
+    $('addNext').addEventListener('click', goNext);
+    $('aBack').addEventListener('click', function () { setStep(1); });
+
+    // 쓰다 만 입력은 이 기기에 두었다가 다시 연다 (다른 앱에서 노트를 복사하는 동안 화면이 닫혀도 남게)
+    var DRAFT_KEY = 'recourse_draft';
+    function saveDraft() {
+        var type = document.querySelector('input[name="aType"]:checked');
+        if (unitTarget) return;     // 단원 추가 화면의 입력은 새 코스 초안과 섞지 않는다
+        var draft = { subject: $('aSubject').value, exam: examInput.value, type: type ? type.value : '', unit: $('aUnit').value, material: $('aMaterial').value };
+        try {
+            if (draft.subject || draft.exam || draft.material) localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+            else localStorage.removeItem(DRAFT_KEY);
+        } catch (e) { /* 저장 공간이 모자라면 초안은 포기한다 */ }
+    }
+    function restoreDraft() {
+        var draft = null;
+        try { draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); } catch (e) { /* 무시 */ }
+        if (!draft || !(draft.subject || draft.material)) return;
+        $('aSubject').value = String(draft.subject || '').slice(0, 40);
+        if (!validExam(draft.exam)) examInput.value = draft.exam;
+        var type = document.querySelector('input[name="aType"][value="' + String(draft.type).replace(/[^a-z]/g, '') + '"]');
+        if (type) type.checked = true;
+        $('aUnit').value = String(draft.unit || '').slice(0, 30);
+        $('aMaterial').value = String(draft.material || '').slice(0, MAX_TEXT);
+        $('draftBar').hidden = false;
+        updateCount();
+        previewSchedule();
+    }
+    $('draftClear').addEventListener('click', function () { resetAddForm(); });
+
+    // ---------- 단원 추가: 같은 화면을 과목명과 목표일을 고정해 2단계만 쓴다 ----------
+    var unitTarget = null;      // 단원을 붙일 과목의 항목 번호. 새 코스면 null
+
+    function setUnitMode(on) {
+        $('aSteps').hidden = on;
+        $('aBack').hidden = on;
+        $('addTitle').textContent = on ? '단원 추가' : '새 복습 코스';
+        $('aTitle2').textContent = on ? '오늘 공부한 단원을 넣습니다' : '공부한 자료를 넣습니다';
+    }
+    function making() { return $('addSubmit').disabled; }
+    function openNewCourse() {
+        if (!making() && unitTarget) { resetAddForm(true); restoreDraft(); }
+        show('add');
+    }
+    function openAddUnit(token) {
+        if (making()) return show('add');
+        var e = findEntry(token);
+        if (!e) return;
+        resetAddForm(true);
+        unitTarget = token;
+        $('aSubject').value = e.subject;
+        examInput.value = e.exam_date;
+        var type = document.querySelector('input[name="aType"][value="' + e.type + '"]');
+        if (type) type.checked = true;
+        setUnitMode(true);
+        setStep(2);
+        show('add');
+    }
+
+    var textArea = $('aMaterial');
+    function updateCount() {
+        var text = textArea.value.trim();
+        var over = text.length > MAX_TEXT;
+        var label = text.length.toLocaleString() + ' / ' + MAX_TEXT.toLocaleString() + '자';
+        // 긴 자료는 몇 묶음으로 나뉘고 문제가 몇 개까지 나오는지 만들기 전에 알려 준다
+        var parts = text && !over ? Course.splitParts(text).length : 0;
+        if (parts > 1) label += ' · ' + parts + '묶음으로 나눔 · 최대 ' + parts * Course.FINAL_LIMIT + '문제';
+        $('aCount').textContent = label;
+        $('aCount').parentNode.classList.toggle('over', over);
+        $('aTrim').hidden = !over;
+    }
+    textArea.addEventListener('input', updateCount);
+    $('aTrim').addEventListener('click', function () {
+        var before = textArea.value.trim().length;
+        textArea.value = PdfImport.trimTo(textArea.value.trim(), MAX_TEXT);
+        updateCount();
+        saveDraft();
+        $('pdfStatus').textContent = '뒤쪽 ' + (before - textArea.value.length).toLocaleString() + '자를 뺐습니다.';
+    });
+
+    // PDF
+    var PDF_HINT = $('pdfStatus').textContent;
+    var PDF_ERROR = {
+        too_big: '파일이 100MB를 넘습니다.',
+        password: '암호가 걸린 PDF는 읽지 못합니다.',
+        invalid: 'PDF 파일을 열 수 없습니다. 파일이 손상되었을 수 있습니다.',
+        no_text: '글자를 찾지 못했습니다. 스캔본이나 사진으로 만든 PDF는 읽지 못합니다.',
+        library: 'PDF 읽기 도구를 불러오지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도하시기 바랍니다.'
+    };
+    var pdf = null;
+    var inserted = '';
+
+    function applyRange() {
+        if (!pdf) return;
+        var n = pdf.pages.length;
+        var from = Math.max(1, Math.min(n, parseInt($('pdfFrom').value, 10) || 1));
+        var to = Math.max(from, Math.min(n, parseInt($('pdfTo').value, 10) || from));
+        $('pdfFrom').value = from;
+        $('pdfTo').value = to;
+        var text = PdfImport.textOf($('pdfGlue').checked ? pdf.glued : pdf.pages, from, to);
+        if (!text) { $('pdfStatus').textContent = '선택한 쪽에는 글자가 없습니다.'; return; }
+        textArea.value = text;
+        inserted = textArea.value;
+        updateCount();
+        saveDraft();
+        var message = '전체 ' + pdf.total + '쪽 중 ' + (from === to ? from + '쪽' : from + '~' + to + '쪽') + '의 글을 넣었습니다. 아래에서 줄바꿈과 내용을 확인하고 고치기 바랍니다.';
+        if (text.length > MAX_TEXT) message += ' ' + MAX_TEXT.toLocaleString() + '자를 넘으므로 줄여야 합니다.';
+        if (pdf.total > PdfImport.MAX_PAGES) message += ' 앞의 ' + PdfImport.MAX_PAGES + '쪽까지만 읽었습니다.';
+        $('pdfStatus').textContent = message;
+    }
+    $('pdfApply').addEventListener('click', function () { if (mayReplace()) applyRange(); });
+    $('pdfGlue').addEventListener('change', function () {
+        if (mayReplace()) applyRange();
+        else $('pdfGlue').checked = !$('pdfGlue').checked;
+    });
+
+    function mayReplace() {
+        return !textArea.value.trim() || textArea.value === inserted || confirm('입력칸의 내용을 PDF에서 뽑은 글로 바꿉니다. 진행하시겠습니까?');
+    }
+
+    $('aPdf').addEventListener('change', function () {
+        var input = $('aPdf');
+        var file = input.files && input.files[0];
+        input.value = '';
+        if (!file || !mayReplace()) return;
+        pdf = null;
+        $('pdfRange').hidden = true;
+        $('pdfGlueRow').hidden = true;
+        $('pdfGlue').checked = false;
+        $('pdfPick').classList.add('busy');
+        $('pdfStatus').textContent = 'PDF를 여는 중입니다...';
+        PdfImport.read(file, function (n, total) { $('pdfStatus').textContent = '글자를 읽는 중입니다 (' + n + ' / ' + total + '쪽)'; })
+            .then(function (result) {
+                pdf = result;
+                $('pdfPickText').textContent = file.name + ' · 다른 파일 고르기';
+                var range = PdfImport.defaultRange(result.pages, MAX_TEXT);
+                $('pdfFrom').value = range.from;
+                $('pdfTo').value = range.to;
+                $('pdfFrom').max = $('pdfTo').max = result.pages.length;
+                $('pdfRange').hidden = result.pages.length < 2;
+                $('pdfGlueRow').hidden = false;
+                inserted = textArea.value;
+                applyRange();
+                if (!$('aSubject').value.trim()) {
+                    $('aSubject').value = file.name.replace(/\.pdf$/i, '').slice(0, 40);
+                    setStep(2);
+                    saveDraft();
+                }
+            })
+            .catch(function (error) {
+                $('pdfPickText').textContent = 'PDF 파일 고르기';
+                $('pdfStatus').textContent = PDF_ERROR[error && error.code] || 'PDF를 읽지 못했습니다.';
+            })
+            .finally(function () { $('pdfPick').classList.remove('busy'); });
+    });
+
+    function resetAddForm(keepDraft) {
+        unitTarget = null;
+        setUnitMode(false);
+        $('addForm').reset();
+        pdf = null;
+        inserted = '';
+        $('pdfRange').hidden = true;
+        $('pdfGlueRow').hidden = true;
+        $('pdfPickText').textContent = 'PDF 파일 고르기';
+        $('pdfStatus').textContent = PDF_HINT;
+        updateCount();
+        previewSchedule();
+        if (keepDraft !== true) { try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* 무시 */ } }
+        $('draftBar').hidden = true;
+        setStep(1);
+        try { $('aCode').value = localStorage.getItem(CODE_KEY) || ''; } catch (e) { /* 무시 */ }
+    }
+
+    // 서버 연결
+    var CODE_KEY = 'recourse_code';
+    try { $('aCode').value = localStorage.getItem(CODE_KEY) || ''; } catch (e) { /* 무시 */ }
+
+    // 코스를 만들 때 무엇이 어디로 가는지 알려 준다
+    function aiNote(state) {
+        if (state.backend !== 'ai') return '연결한 서버에 AI 모델이 없어 형태소 분석으로 만듭니다. 입력한 과목명과 복습 내용은 서버로 전송됩니다.';
+        var where = state.services.length ? 'AI 서비스(' + state.services.join(', ') + ')' : 'AI 서버';
+        return '입력한 과목명과 복습 내용은 ' + where + '로 전송되어 복습 정리와 문제를 만드는 데 쓰입니다. 개인정보나 외부로 보내면 안 되는 자료는 넣지 않기 바랍니다.' + googleNote(state);
+    }
+    // Gemini API 이용 조건(2026-12-01 확인): 무료 요금제의 입력과 결과는 Google이 제품 개선에 쓰고 사람이 검토할 수 있다.
+    // 18세 미만이 이용할 만한 서비스에는 쓸 수 없다
+    function googleNote(state) {
+        if (state.services.indexOf('Google') < 0) return '';
+        return ' Google의 Gemini 무료 API를 쓰는 경우, 보낸 자료와 결과를 Google이 제품 개선에 쓰며 사람이 검토할 수 있습니다. AI 생성은 만 18세 이상만 이용할 수 있습니다.';
+    }
+    var serverReady;
+
+    function drawServer(state) {
+        $('aiBox').hidden = !state;
+        $('aCodeField').hidden = !(state && state.needsCode);
+        $('aiNote').textContent = state ? aiNote(state) : '';
+        // 설정의 개인정보 안내에는 실제로 연결된 AI 서비스 이름을 적는다
+        if (state && state.services.length) {
+            $('privacyText').textContent = '코스를 만들 때 과목명과 복습 내용이 서버를 거쳐 AI 서비스(' + state.services.join(', ') + ')로 전송됩니다. 개인정보나 밖으로 보내면 안 되는 자료는 넣지 않기 바랍니다. PDF 파일 자체는 전송하지 않습니다.' + googleNote(state);
+        }
+        $('aiOff').hidden = !!state;
+        $('infoMode').textContent = !state ? '연결된 서버가 없습니다. 브라우저의 규칙 방식으로 만듭니다.'
+            : (state.backend === 'ai' ? 'AI 서버에 연결되어 있습니다. 모델: ' + state.model : '서버에 연결되어 있습니다. AI 모델은 없고 형태소 분석으로 만듭니다.');
+        return state;
+    }
+
+    function connect() {
+        $('infoMode').textContent = '연결 상태를 확인하는 중입니다.';
+        serverReady = RecourseServer.health().then(drawServer);
+        return serverReady;
+    }
+
+    $('sUrl').value = RecourseServer.base();
+    $('sSave').addEventListener('click', function () {
+        if (!RecourseServer.setBase($('sUrl').value)) {
+            $('infoMode').textContent = 'https:// 로 시작하는 주소를 입력해야 합니다.';
+            return;
+        }
+        $('sUrl').value = RecourseServer.base();
+        connect();
+    });
+    connect();
+
+    var FALLBACK_REASON = {
+        bad_output: 'AI 응답 형식이 올바르지 않았습니다',
+        nothing_passed: 'AI 결과가 원문 확인을 통과하지 못했습니다',
+        model_error: 'AI 모델 실행에 실패했습니다',
+        quota: '오늘 AI 생성 한도를 넘었습니다'
+    };
+
+    // 입력을 고치면 앞의 오류 문구는 지우고 초안을 저장한다
+    function clearAddError() { $('addError').hidden = true; }
+    function onEdit() { clearAddError(); saveDraft(); }
+    $('addForm').addEventListener('input', onEdit);
+    $('addForm').addEventListener('change', onEdit);
+
+    function failAdd(msg) {
+        var err = $('addError');
+        err.textContent = msg; err.hidden = false;
+        // 화면을 닫은 뒤에 실패했으면 오늘 화면에도 알린다
+        if (current !== 'add') notice('복습 코스를 만들지 못했습니다. ' + msg);
+    }
+
+    var RATE_WAIT = 61;     // 서버가 "1분 뒤에"라고 하면 이만큼 기다렸다가 한 번 더 보낸다(초)
+
+    function pause(seconds, onTick) {
+        return new Promise(function (resolve) {
+            (function tick(left) {
+                if (left <= 0) return resolve();
+                onTick(left);
+                setTimeout(function () { tick(left - 1); }, 1000);
+            })(seconds);
+        });
+    }
+
+    // 묶음을 차례로 서버에 보낸다. 첫 묶음에서 막히면(접근 코드 등) 멈추고, 중간에 막힌 묶음은 AI 없이 만든다
+    function generateParts(state, code, subject, type, parts, say) {
+        var results = [];
+        function one(i, waited) {
+            if (i >= parts.length) return Promise.resolve({ results: results });
+            var which = parts.length > 1 ? '묶음 ' + (i + 1) + ' / ' + parts.length + ' · ' : '';
+            if (!state) { results.push({ reason: '' }); return one(i + 1); }
+            var doing = which + (state.backend === 'ai' ? 'AI가 복습 정리와 문제를 만들고 있습니다.' : '읽을거리와 문제를 만들고 있습니다.');
+            say(doing);
+            return RecourseServer.generate({ code: code, subject: subject, type: type, material: parts[i] }, function (job) {
+                say(job.status === 'queued' ? which + '앞의 작업 ' + job.ahead + '개를 기다리고 있습니다. ' + job.seconds + '초' : doing + ' ' + job.seconds + '초');
+            }).then(function (res) {
+                if (res.stop && res.code === 'rate_limited' && !waited) {
+                    return pause(RATE_WAIT, function (left) { say(which + '요청 한도 때문에 ' + left + '초 뒤에 이어서 만듭니다.'); })
+                        .then(function () { return one(i, true); });
+                }
+                if (res.stop && i === 0) return { stop: res.stop };
+                if (res.data) { try { localStorage.setItem(CODE_KEY, code); } catch (e) { /* 무시 */ } }
+                results.push(res.stop ? { reason: res.stop } : res);
+                return one(i + 1);
+            });
+        }
+        return one(0);
+    }
+
+    // 서버(또는 규칙 방식)의 결과를 저장 항목에 옮긴다. AI 없이 만들었으면 이유를 돌려준다
+    function applyResult(entry, res) {
+        if (!res.data) return res.reason || '';
+        var d = res.data;
+        entry.mode = d.mode === 'ai' ? 'ai' : 'kiwi';
+        entry.model = d.model;
+        entry.ms = d.ms;
+        var notes = d.notes || [], essays = d.essays || [];
+        entry.generated = { headlines: d.headlines, quiz: d.quiz, notes: notes, essays: essays };
+        var rejected = [].concat(d.rejected.headlines || [], d.rejected.quiz || [], d.rejected.notes || [], d.rejected.essays || []);
+        entry.rejected = rejected.length;
+        entry.rejectedWhy = countReasons(rejected);
+        var filled = d.topped_up || { headlines: 0, quiz: 0 };
+        var added = [filled.headlines ? '원문 문장 ' + filled.headlines + '개' : '', filled.quiz ? '빈칸 ' + filled.quiz + '개' : ''].filter(Boolean);
+        if (added.length) entry.note = '모자란 부분은 Kiwi로 보충 (' + added.join(', ') + ')';
+        if (!d.headlines.length && !notes.length) entry.note = '읽을거리는 규칙 방식';
+        if (!d.quiz.length && !essays.length) entry.note = '빈칸 퀴즈는 규칙 방식';
+        return d.fallback ? (FALLBACK_REASON[d.fallback] || 'AI 생성에 실패했습니다') : '';
+    }
+
+    $('addForm').addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        // 첫 단계에서 엔터를 누르면 다음 단계로
+        if (addStep === 1) return goNext();
+        clearAddError();
+        var target = unitTarget;
+        var base = target ? findEntry(target) : null;
+        if (target && !base) return failAdd('단원을 붙일 과목을 찾지 못했습니다.');
+        var exam = base ? base.exam_date : examInput.value;
+        if (base) {
+            if (Course.daysBetween(today, exam) < 2) return failAdd('시험까지 2일 이상 남아야 새 단원의 복습 날짜를 잡을 수 있습니다.');
+        } else {
+            var stepError = firstStepError();
+            if (stepError) { setStep(1); return failAdd(stepError); }
+        }
+        var subject = base ? base.subject : $('aSubject').value.trim();
+        var typeEl = document.querySelector('input[name="aType"]:checked');
+        var text = textArea.value.trim();
+        var unitName = $('aUnit').value.trim().slice(0, 30);
+        if (!typeEl) return failAdd('자료 유형을 선택해야 합니다.');
+        var type = typeEl.value;
+        if (text.length < 20) return failAdd('복습할 내용은 20자 이상이어야 합니다.');
+        if (text.length > MAX_TEXT) return failAdd('복습할 내용은 ' + MAX_TEXT.toLocaleString() + '자까지입니다. 쪽 범위를 줄이거나 내용을 줄여야 합니다.');
+        var parts = Course.splitParts(text).filter(function (p) { return p.length >= 20 && Headlines.sentences(p).length; });
+        if (!parts.length) return failAdd('8자 이상인 문장이 하나 이상 필요합니다.');
+
+        var btn = $('addSubmit');
+        // 만드는 동안에는 입력 화면 대신 진행 상황과 이미 정해진 복습 날짜를 보여 준다
+        function busy(on, label) {
+            btn.disabled = on;
+            $('addBusy').hidden = !on;
+            $('addForm').hidden = on;
+            if (on) $('busyStatus').textContent = label;
+            $('fabText').textContent = on ? '만드는 중' : '새 코스';
+        }
+        function say(label) { busy(true, label); }
+        drawPlan($('busyPlan'), Course.createPlan(today, exam), '복습 날짜는 먼저 잡았습니다');
+        say('서버를 확인하는 중입니다.');
+        window.scrollTo(0, 0);
+
+        // 처음에 연결하지 못했으면 한 번 더 확인한다 (서버를 나중에 켠 경우)
+        serverReady.then(function (state) { return state || connect(); }).then(function (state) {
+            var code = $('aCode').value.trim();
+            if (state && state.needsCode && !code) return { stop: '서버를 쓰려면 접근 코드가 필요합니다.' };
+            return generateParts(state, code, subject, type, parts, say);
+        }).then(function (done) {
+            busy(false);
+            if (done.stop) return failAdd(done.stop);
+
+            // 과목 묶음: 단원을 붙이거나, 큰 자료를 나눴거나, 단원 이름을 적었을 때
+            var group = '', baseName = unitName, oldBase = null;
+            if (target) {
+                oldBase = findEntry(target);
+                if (!oldBase) return failAdd('단원을 붙일 과목을 찾지 못했습니다.');
+                group = groupKey(oldBase);
+                if (!baseName) baseName = '단원 ' + (membersOf(oldBase).length + 1);
+            } else if (parts.length > 1 || unitName) {
+                group = ReadAd.uid();
+                if (!baseName) baseName = '묶음';
+            }
+            var reasons = [];
+            var made = parts.map(function (part, i) {
+                var entry = {
+                    token: ReadAd.uid(), subject: subject, type: type, material: part, exam_date: exam, created: today,
+                    plan: Course.createPlan(today, exam), memory: {}, sessions: 0, mode: 'rule'
+                };
+                if (group) {
+                    entry.group = group;
+                    entry.unit = (parts.length > 1 ? baseName + ' ' + (i + 1) + '/' + parts.length : baseName).slice(0, 40);
+                }
+                var reason = applyResult(entry, done.results[i]);
+                if (reason) reasons.push(reason);
+                save(entry);
+                return entry;
+            });
+            // 하나라도 저장되지 않으면 반쯤 만든 상태를 남기지 않는다
+            if (made.some(function (entry) { return !findEntry(entry.token); })) {
+                made.forEach(function (entry) { ReadAd.deleteLocalEntry(entry.token); });
+                return failAdd('이 브라우저에 저장하지 못했습니다. 저장 공간이 모자라거나 비공개 창일 수 있습니다.');
+            }
+            if (oldBase && !oldBase.group) {
+                oldBase.group = group;
+                if (!oldBase.unit) oldBase.unit = '단원 1';
+                save(oldBase);
+            }
+            ReadAd.track('material_added', made[0].token, 'mode=' + made[0].mode + ';parts=' + made.length);
+            removeSamples();
+            var tokens = made.map(function (entry) { return entry.token; });
+            var message = !reasons.length ? '' : (made.length > 1
+                ? '묶음 ' + made.length + '개 중 ' + reasons.length + '개는 AI 없이 만들었습니다 (' + reasons[0] + '). '
+                : reasons[0] + '. 이번 단원은 AI 없이 만들었습니다. ');
+            resetAddForm(Boolean(target));
+            // 다른 화면에서 복습 중이면 끌어오지 않고 오늘 화면에 알림만 남긴다
+            if (current === 'add') {
+                notice('');
+                render();
+                showReady(tokens, message, Boolean(target));
+            } else {
+                notice(message + '복습 단원 ' + made.length + '개를 만들었습니다.');
+                render();
+            }
+        }).catch(function () {
+            busy(false);
+            failAdd('코스를 만드는 중에 문제가 생겼습니다. 다시 시도하시기 바랍니다.');
+        });
+    });
+
+    // ---------- 코스를 만든 직후 ----------
+    function showReady(tokens, message, isUnit) {
+        var all = loadItems();
+        var made = tokens.map(function (t) { return all.filter(function (i) { return i.e.token === t; })[0]; }).filter(Boolean);
+        if (!made.length) return show('today');
+        var it = made[0], e = it.e, many = made.length > 1;
+        var body = $('readyBody');
+        body.innerHTML = '';
+
+        var head = el('div', 'ready-head');
+        var mascot = el('img', 'result-mascot');
+        mascot.src = 'icons/' + Mascot.get(window.RECOURSE_CHARACTER) + '.svg'; mascot.alt = ''; mascot.width = 64; mascot.height = 64;
+        head.appendChild(mascot);
+        head.appendChild(el('h1', 'app-h1', isUnit ? '단원을 추가했습니다' : '복습 코스가 준비됐습니다'));
+        head.appendChild(el('p', '', (many ? e.subject : courseTitle(e)) + ' · 목표일 ' + mdw(e.exam_date) + ' · D-' + it.st.examIn));
+        body.appendChild(head);
+        if (message) body.appendChild(el('p', 'notice', message.trim()));
+        if (many) body.appendChild(el('p', 'notice', '자료가 길어 ' + made.length + '묶음으로 나눴습니다. 묶음마다 일정이 있고, 복습일에는 모두 합쳐 '
+            + totalSize(made) + '문제입니다. 묶음 하나씩 나눠 풀 수 있습니다.'));
+
+        var map = el('div', 'card');
+        map.appendChild(courseMap(it));
+        body.appendChild(map);
+
+        body.appendChild(el('h2', 'group-label', '복습 날짜'));
+        body.appendChild(timelineCard(it));
+
+        body.appendChild(el('h2', 'group-label', '만든 자료'));
+        var card;
+        if (many) {
+            card = el('div', 'card');
+            card.appendChild(el('p', 'card-title', '묶음 ' + made.length + '개 · ' + questionLabel(made.reduce(function (all, i) { return all.concat(i.quiz); }, []))));
+            var ol = el('ul', 'part-list');
+            made.forEach(function (one) {
+                var li = el('li');
+                li.appendChild(el('strong', '', one.e.unit));
+                li.appendChild(el('span', '', questionLabel(one.quiz) + ' · ' + (MODE_TEXT[one.e.mode] || MODE_TEXT.rule)));
+                ol.appendChild(li);
+            });
+            card.appendChild(ol);
+            card.appendChild(el('p', 'note', '첫 묶음의 문제 예시'));
+        } else card = madeCard(it);
+        var peek = el('ul', 'peek');
+        // 빈칸 2개와, 있으면 서술형 1개를 미리 보여 준다
+        var essays = it.quiz.filter(isEssay);
+        it.quiz.filter(function (q) { return !isEssay(q); }).slice(0, essays.length ? 2 : 3).concat(essays.slice(0, 1)).forEach(function (q) {
+            var li = el('li');
+            li.appendChild(isEssay(q) ? el('p', 'p-q', '[' + (ESSAY_NAME[q.type] || ESSAY_NAME.explain) + '] ' + q.text) : questionNode(q.text));
+            peek.appendChild(li);
+        });
+        card.appendChild(peek);
+        if (it.notes.length) card.appendChild(button('text-btn', many ? '첫 묶음의 복습 정리 보기' : '복습 정리 보기', function () { startPreview(e.token); }));
+        body.appendChild(card);
+        body.appendChild(el('p', 'note', '첫 복습은 ' + mdw(e.plan[0].date) + '입니다. 알림은 아직 없으므로 그날 앱을 열어야 합니다.'));
+        if (it.quiz.length) body.appendChild(el('p', 'note', '지금 풀어 보는 것은 복습 횟수에 넣지 않습니다. 틀린 문제는 첫 복습에서 먼저 나옵니다.'));
+
+        var foot1 = $('readyFoot');
+        foot1.innerHTML = '';
+        foot1.appendChild(it.quiz.length
+            ? button('btn block', many ? '지금 첫 묶음 풀어 보기' : '지금 한 번 풀어 보기', function () { startPractice(e.token); })
+            : button('btn block', '읽을거리 보기', function () { startPreview(e.token); }));
+        foot1.appendChild(button('btn ghost block', '오늘 화면으로', function () { show('today'); }));
+        show('ready');
+    }
+
+    // ---------- 설정 탭 ----------
+    (function info() {
+        var steps = $('installSteps');
+        var note = $('installNote');
+        var list = ReadAdPwa.isIos()
+            ? ['Safari로 이 주소 열기', '아래 공유 버튼(네모에 화살표) 누르기', '"홈 화면에 추가" 선택']
+            : ['Chrome으로 이 주소 열기', '오른쪽 위 메뉴(점 세 개) 누르기', '"앱 설치" 또는 "홈 화면에 추가" 선택'];
+        list.forEach(function (t) { steps.appendChild(el('li', '', t)); });
+        if (ReadAd.inApp()) note.textContent = '인스타·카카오톡 안에서는 설치할 수 없습니다. 오른쪽 위 메뉴에서 "다른 브라우저로 열기"를 선택한 뒤 위 방법으로 진행하시기 바랍니다.';
+        else if (ReadAdPwa.isStandalone()) note.textContent = '앱으로 실행 중입니다.';
+        else if (location.protocol === 'file:') note.textContent = '파일로 열면 설치할 수 없습니다. 배포된 주소(https)에서 열어야 합니다.';
+        else if (location.protocol === 'http:' && location.hostname !== 'localhost') note.textContent = '설치하려면 https 주소가 필요합니다.';
+    })();
+
+    // 백업 저장과 불러오기
+    $('bSave').addEventListener('click', function () {
+        var list = loadEntries().filter(function (e) { return !e.sample; });
+        if (!list.length) { $('bStatus').textContent = '저장할 자료가 없습니다.'; return; }
+        var url = URL.createObjectURL(new Blob([Backup.make(list, new Date().toISOString())], { type: 'application/json' }));
+        var link = el('a');
+        link.href = url;
+        link.download = 'recourse-backup-' + today + '.json';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+        $('bStatus').textContent = '자료 ' + list.length + '개를 파일로 저장했습니다. 파일에는 복습 내용이 그대로 들어 있습니다.';
+    });
+    $('bFile').addEventListener('change', function () {
+        var file = $('bFile').files && $('bFile').files[0];
+        $('bFile').value = '';
+        if (!file) return;
+        if (file.size > Backup.MAX_FILE) { $('bStatus').textContent = '파일이 너무 큽니다.'; return; }
+        file.text().then(function (text) {
+            var data = Backup.parse(text);
+            var have = {};
+            loadEntries().forEach(function (e) { have[e.token] = true; });
+            var added = data.entries.filter(function (e) { return !have[e.token]; });
+            added.forEach(save);
+            render();
+            $('bStatus').textContent = '자료 ' + added.length + '개를 불러왔습니다.' +
+                (data.entries.length - added.length ? ' 이미 있는 ' + (data.entries.length - added.length) + '개는 그대로 두었습니다.' : '') +
+                (data.skipped ? ' 형식이 맞지 않는 ' + data.skipped + '개는 건너뛰었습니다.' : '');
+        }).catch(function () {
+            $('bStatus').textContent = '리코스 백업 파일이 아니거나 읽을 수 없습니다.';
+        });
+    });
+
+    // ngrok 주소로 앱을 열었으면, 주소가 바뀔 때 자료가 안 보일 수 있음을 알린다
+    $('originWarn').hidden = !/ngrok/.test(location.hostname);
+
+    // 시험용 기기 표시: 이용 기록의 성과 수치에서 빼기 위한 것
+    $('testerBox').checked = ReadAd.isTester();
+    $('testerBox').addEventListener('change', function () { ReadAd.setTester($('testerBox').checked); });
+
+    $('logMode').textContent = ReadAd.live
+        ? '서비스 개선을 위해 이용 기록을 수집합니다. 앱 방문(유입 경로 포함), 자료 등록, 복습 시작과 완료 같은 동작, 무작위 번호, 기기 종류만 보냅니다. 과목명, 복습 내용, 이름, 이메일은 보내지 않습니다.'
+        : '이용 기록은 이 기기에만 남고 밖으로 보내지 않습니다.';
+
+    // ---------- 화면 전환 ----------
+    var TABS = ['today', 'materials', 'practice', 'info'];
+    var current = 'today', lastTab = 'today', pushed = false, skipPop = false, hasCourse = false;
+
+    function drawFab() {
+        $('fab').hidden = !(hasCourse && (current === 'today' || current === 'materials'));
+    }
+
+    function paint(name) {
+        current = name;
+        if (TABS.indexOf(name) >= 0) { lastTab = name; courseToken = ''; }
+        document.querySelectorAll('.view').forEach(function (v) { v.classList.toggle('active', v.id === 'view-' + name); });
+        document.querySelectorAll('.tab').forEach(function (t) {
+            var on = t.dataset.view === lastTab;
+            t.classList.toggle('active', on);
+            if (on) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
+        });
+        document.body.setAttribute('data-view', name);
+        document.body.classList.toggle('in-flow', name === 'session' || name === 'add' || name === 'ready');
+        drawFab();
+        window.scrollTo(0, 0);
+    }
+
+    // 겹치는 화면에 들어갈 때 방문 기록을 한 칸만 쌓고, 탭으로 나오면 그 칸을 되돌린다
+    function show(name) {
+        var over = TABS.indexOf(name) < 0;
+        paint(name);
+        if (over && !pushed) { history.pushState({ recourse: name }, ''); pushed = true; }
+        else if (!over && pushed) { pushed = false; skipPop = true; history.back(); }
+    }
+
+    function goBack() {
+        if (current === 'session') endSession();
+        else if (current === 'ready') show('today');
+        else if (current === 'course' || current === 'add') show(lastTab);
+    }
+
+    window.addEventListener('popstate', function () {
+        if (skipPop) { skipPop = false; return; }
+        if (!pushed) return;
+        pushed = false;
+        goBack();
+    });
+
+    document.querySelectorAll('.tab').forEach(function (t) {
+        t.addEventListener('click', function () { show(t.dataset.view); });
+    });
+    $('fab').addEventListener('click', function () { openNewCourse(); });
+    $('addClose').addEventListener('click', goBack);
+    $('cBack').addEventListener('click', goBack);
+
+    // ---------- 연습: 일정과 별도로 원하는 만큼 반복 ----------
+    var P = { queue: [], wrong: [], idx: 0, right: 0, total: 0, scope: 'all', round: 1 };
+
+    function loadPractice() {
+        try { return JSON.parse(localStorage.getItem('readd_practice') || 'null') || { items: 0, right: 0, history: [] }; }
+        catch (e) { return { items: 0, right: 0, history: [] }; }
+    }
+    function savePractice(total, right) {
+        var d = loadPractice();
+        d.items += total; d.right += right;
+        d.history.push({ t: new Date().toISOString(), n: total, r: right });
+        d.history = d.history.slice(-20);
+        try { localStorage.setItem('readd_practice', JSON.stringify(d)); } catch (e) { /* 무시 */ }
+    }
+    function renderPracticeStats() {
+        var box = $('pStats');
+        var d = loadPractice();
+        if (!d.items) { box.hidden = true; return; }
+        box.hidden = false;
+        box.innerHTML = '';
+        box.appendChild(el('h2', 'card-title', '내 연습 기록'));
+        box.appendChild(el('p', 'card-text', '누적 ' + d.items + '문제 · 기억난 문제 ' + Math.round(d.right / d.items * 100) + '%'));
+        var bars = el('div', 'mini-bars');
+        d.history.slice(-8).forEach(function (h) {
+            var b = el('span');
+            var pct = h.n ? Math.round(h.r / h.n * 100) : 0;
+            b.style.height = Math.max(8, pct) + '%';
+            b.title = pct + '%';
+            bars.appendChild(b);
+        });
+        box.appendChild(bars);
+        box.appendChild(el('p', 'note', '최근 라운드별 기억난 비율 (직접 고른 값)'));
+    }
+
+    function shuffle(a) {
+        var arr = a.slice();
+        for (var i = arr.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = arr[i]; arr[i] = arr[j]; arr[j] = t; }
+        return arr;
+    }
+    // 문제마다 자료 번호(token)와 "지난번에 틀렸는지"를 붙인다. 틀린 기록은 일정 복습과 같이 쓴다.
+    function poolFor(scope) {
+        var out = [];
+        loadEntries().forEach(function (e) {
+            if (scope !== 'all' && e.token !== scope && 'g:' + groupKey(e) !== scope) return;
+            Headlines.quiz(e).forEach(function (q) {
+                var m = e.memory[Course.questionKey(q)];
+                out.push(Object.assign({}, q, { token: e.token, flagged: !!(m && m.wrong) }));
+            });
+        });
+        return out;
+    }
+    function pScope() { var c = document.querySelector('input[name="pArea"]:checked'); return c ? c.value : 'all'; }
+    function pAmount() { var c = document.querySelector('input[name="pAmt"]:checked'); return c ? Number(c.value) : 10; }
+
+    function updatePoolNote() {
+        var pool = poolFor(pScope());
+        var flagged = pool.filter(function (q) { return q.flagged; }).length;
+        $('pPoolNote').textContent = pool.length
+            ? '이 영역에서 만들 수 있는 문제는 ' + pool.length + '개입니다.' + (flagged ? ' 지난번에 기억나지 않은 문제 ' + flagged + '개가 먼저 나옵니다.' : '')
+            : '문제를 만들 자료가 없습니다. 오늘 화면에서 새 코스를 만들어야 합니다.';
+        $('pStart').disabled = !pool.length;
+    }
+
+    function buildPracticeSetup() {
+        var box = $('pArea');
+        var keep = pScope();
+        box.innerHTML = '';
+        var opts = [{ v: 'all', t: '전체' }].concat(byGroup(loadEntries(), function (e) { return e; }).map(function (same) {
+            return same.length > 1 ? { v: 'g:' + groupKey(same[0]), t: same[0].subject + ' (단원 ' + same.length + '개)' }
+                : { v: same[0].token, t: courseTitle(same[0]) };
+        }));
+        if (!opts.some(function (o) { return o.v === keep; })) keep = 'all';
+        opts.forEach(function (o) {
+            var lab = el('label');
+            var inp = el('input');
+            inp.type = 'radio'; inp.name = 'pArea'; inp.value = o.v; inp.checked = o.v === keep;
+            inp.addEventListener('change', updatePoolNote);
+            lab.appendChild(inp);
+            lab.appendChild(el('span', '', o.t));
+            box.appendChild(lab);
+        });
+        updatePoolNote();
+        renderPracticeStats();
+        // 코스가 하나도 없으면 눌리지 않는 설정 대신 안내를 보여 준다
+        var none = opts.length === 1;
+        $('pEmpty').hidden = !none;
+        if (none) { $('pSetup').hidden = true; $('pRun').hidden = true; $('pDone').hidden = true; }
+        else if ($('pRun').hidden && $('pDone').hidden) $('pSetup').hidden = false;
+    }
+
+    function pShow(which) {
+        $('pSetup').hidden = which !== 'setup';
+        $('pRun').hidden = which !== 'run';
+        $('pDone').hidden = which !== 'done';
+        window.scrollTo(0, 0);
+    }
+    function startRound(list) {
+        P.queue = list; P.wrong = []; P.idx = 0; P.right = 0; P.total = list.length;
+        pShow('run');
+        showQuestion();
+    }
+    function showQuestion() {
+        var q = P.queue[P.idx];
+        $('pBar').style.width = (P.idx / P.total * 100) + '%';
+        $('pCount').textContent = (P.idx + 1) + ' / ' + P.total + (P.round > 1 ? ' · 다시 풀기' : '');
+        var essay = isEssay(q);
+        $('pCard').hidden = essay;
+        $('pEssay').innerHTML = '';
+        $('pReveal').textContent = essay ? '채점 기준 보기' : '정답 보기';
+        $('pWrong').hidden = essay;
+        $('pRight').textContent = '기억났습니다';
+        P.essay = null;
+        if (essay) {
+            var owner = findEntry(q.token);
+            P.essay = essayBox(q, owner ? owner.material : '', labelEssay);
+            $('pEssay').appendChild(P.essay.node);
+            labelEssay();
+        } else {
+            var box = $('pQ');
+            box.innerHTML = '';
+            Array.prototype.slice.call(questionNode(q.text).childNodes).forEach(function (n) { box.appendChild(n); });
+        }
+        $('pAnswer').hidden = true;
+        $('pReveal').hidden = false;
+        $('pJudge').hidden = true;
+    }
+    function labelEssay() {
+        if (P.essay) $('pRight').textContent = '채점 완료 · ' + P.essay.checked() + ' / ' + P.essay.total;
+    }
+    function judge(right) {
+        var q = P.queue[P.idx];
+        if (right) P.right++; else P.wrong.push(q);
+        var e = findEntry(q.token);
+        if (e && P.round === 1) {
+            remember(e, q, right, e.sessions || 0);
+            save(e);
+        }
+        P.idx++;
+        if (P.idx < P.total) return showQuestion();
+        $('pBar').style.width = '100%';
+        savePractice(P.total, P.right);
+        $('pResultTitle').textContent = P.total + '문제 중 ' + P.right + '문제가 기억났습니다';
+        $('pResultText').textContent = P.wrong.length
+            ? '기억나지 않은 문제 ' + P.wrong.length + '개는 다음 연습과 다음 복습 회차에서 먼저 나옵니다. 지금 바로 다시 풀 수도 있습니다.'
+            : '전부 기억났습니다.';
+        $('pRetry').hidden = !P.wrong.length;
+        pShow('done');
+        ReadAd.track('practice_done', P.scope === 'all' ? '' : P.scope, 'items=' + P.total + ';right=' + P.right + ';round=' + P.round);
+        render();
+    }
+
+    // 지난번에 틀린 문제를 앞에 두고 섞는다
+    function practiceOrder(pool) {
+        return shuffle(pool.filter(function (q) { return q.flagged; })).concat(shuffle(pool.filter(function (q) { return !q.flagged; })));
+    }
+    // 코스 화면의 "지금 한 번 풀어 보기": 그 코스 문제를 10개까지 바로 푼다 (복습 회차로 세지 않는다)
+    function startPractice(token) {
+        var pool = poolFor(token);
+        if (!pool.length) return;
+        show('practice');
+        P.scope = token; P.round = 1;
+        startRound(practiceOrder(pool).slice(0, 10));
+    }
+
+    document.querySelectorAll('input[name="pAmt"]').forEach(function (i) { i.addEventListener('change', updatePoolNote); });
+    $('pReveal').addEventListener('click', function () {
+        var q = P.queue[P.idx];
+        if (P.essay) P.essay.reveal();
+        else {
+            $('pA').textContent = q.answer;
+            $('pFull').textContent = q.sentence;
+            $('pAnswer').hidden = false;
+        }
+        $('pReveal').hidden = true;
+        $('pJudge').hidden = false;
+    });
+    // 서술형은 항목을 모두 표시했을 때만 기억한 것으로 센다
+    $('pRight').addEventListener('click', function () { judge(P.essay ? P.essay.checked() === P.essay.total : true); });
+    $('pWrong').addEventListener('click', function () { judge(false); });
+    $('pStart').addEventListener('click', function () {
+        P.scope = pScope(); P.round = 1;
+        var list = practiceOrder(poolFor(P.scope));
+        startRound(list.slice(0, Math.min(pAmount(), list.length)));
+    });
+    $('pRetry').addEventListener('click', function () { P.round++; startRound(shuffle(P.wrong)); });
+    $('pAgain').addEventListener('click', function () { buildPracticeSetup(); pShow('setup'); });
+
+    // ---------- 샘플 ----------
+    var SAMPLE_TEXT = '한계효용 체감의 법칙은 같은 재화를 계속 소비할수록 추가 한 단위에서 얻는 만족이 줄어든다는 법칙이다. 총효용은 늘어나지만 증가 폭은 점점 작아진다. 이 법칙은 수요곡선이 우하향하는 이유를 설명하는 출발점이 된다. 물과 다이아몬드의 역설도 한계효용으로 설명할 수 있다.';
+
+    $('sampleBtn').addEventListener('click', function () {
+        if (loadEntries().some(function (e) { return e.sample; })) return;
+        // "오늘 1차 복습"이 도착한 화면이 보이도록 하루 전에 등록한 자료로 만든다
+        var created = Course.addDays(today, -1), exam = Course.addDays(today, 14);
+        save({
+            token: 'sample-' + ReadAd.uid().slice(0, 8), subject: '미시경제학', type: 'concept', material: SAMPLE_TEXT,
+            exam_date: exam, created: created, plan: Course.createPlan(created, exam), memory: {}, sessions: 0, sample: true
+        });
+        render();
+    });
+    $('startBtn').addEventListener('click', function () { openNewCourse(); });
+    document.querySelectorAll('[data-add]').forEach(function (b) { b.addEventListener('click', function () { openNewCourse(); }); });
+
+    function removeSamples() {
+        loadEntries().filter(function (e) { return e.sample; }).forEach(function (e) { ReadAd.deleteLocalEntry(e.token); });
+    }
+    $('sampleRemove').addEventListener('click', function () {
+        removeSamples();
+        notice('');
+        render();
+    });
+
+    // 카카오톡·인스타그램 안에서 열면 저장 공간이 따로라서, 코스를 만들기 전에 알린다
+    (function () {
+        var names = { instagram: '인스타그램', facebook: '페이스북', kakaotalk: '카카오톡', naver: '네이버 앱' };
+        var inside = ReadAd.inApp();
+        $('inAppBox').hidden = !inside;
+        if (inside) $('inAppTitle').textContent = names[inside] + ' 안에서 열려 있습니다';
+    })();
+
+    // 앱을 켜 둔 채 날짜가 바뀌면 일정을 다시 계산한다
+    document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible' && ymd(new Date()) !== today) {
+            setToday(); setExamRange(); notice('');
+            cal.day = '';
+            if (!S) render();
+        }
+    });
+
+    // ts-fsrs를 다 불러오면 문제 순서와 안내를 다시 그린다
+    if (window.Recall) Recall.ready.then(function (ok) {
+        $('orderMode').textContent = ok
+            ? '틀렸던 문제와 잊었을 가능성이 높은 문제를 먼저 보여 줍니다. 복습 날짜는 바뀌지 않습니다.'
+            : '틀렸던 문제와 푼 지 오래된 문제를 먼저 보여 줍니다. 복습 날짜는 바뀌지 않습니다.';
+        if (!S) render();
+    });
+
+    setToday();
+    setExamRange();
+    updateCount();
+    restoreDraft();
+    ReadAd.trackVisitOnce();
+    render();
+})();

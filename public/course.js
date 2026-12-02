@@ -1,0 +1,311 @@
+/*
+ 리코스의 핵심 규칙 (화면 코드와 분리되어 있어 따로 시험한다).
+  1) 일정: 목표일까지의 복습 날짜를 만들고, 상태를 계산하고, 놓치면 다시 짠다.
+  2) 자료 제공: 회차와 지난 결과에 따라 그날 풀 문제와 다시 볼 원문을 고른다.
+ 날짜는 'YYYY-MM-DD' 문자열이고, 모든 함수는 입력을 바꾸지 않는다.
+*/
+(function () {
+    var BASE_POINTS = [0.07, 0.2, 0.43];   // 남은 기간에서의 위치 (자체 설계값)
+    var LATE_POINT = 0.7;                  // 뒤쪽이 너무 비면 추가하는 위치
+    var MAX_LAST_GAP = 10;                 // 최종 복습 앞의 빈 기간이 이 날수를 넘으면 추가
+    var SESSION_LIMIT = 20;                // 한 회차의 기본 문제 수. 단원 하나(최대 20문제)를 한 번에 다 낸다
+    var NEW_LIMIT = 20;                    // 한 회차에 새로 내는 문제의 최대 수
+    var REVIEW_ROOM = 6;                   // 새 문제가 많아도 틀린 문제에 남겨 두는 자리
+    var FINAL_LIMIT = 20;                  // 최종 복습의 문제 수
+
+    function dayNum(s) { var p = s.split('-'); return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000); }
+    function dateOf(n) { return new Date(n * 86400000).toISOString().slice(0, 10); }
+    function addDays(s, n) { return dateOf(dayNum(s) + n); }
+    function daysBetween(a, b) { return dayNum(b) - dayNum(a); }
+
+    // 시작일부터 목표일까지 D일일 때 복습하는 날(시작일에서 며칠 뒤인지). 마지막은 목표일 전날.
+    function offsets(D) {
+        var out = [];
+        function add(d) { if (d >= 1 && d <= D - 1 && out.indexOf(d) < 0) out.push(d); }
+        BASE_POINTS.forEach(function (f) { add(Math.max(1, Math.round(D * f))); });
+        var third = Math.max(1, Math.round(D * BASE_POINTS[2]));
+        if (D - 1 - third > MAX_LAST_GAP) add(Math.round(D * LATE_POINT));
+        add(D - 1);
+        return out.sort(function (a, b) { return a - b; });
+    }
+
+    function createPlan(start, exam) {
+        return offsets(daysBetween(start, exam)).map(function (d, i) {
+            return { id: 'r' + (i + 1), date: addDays(start, d), doneOn: null, result: null };
+        });
+    }
+
+    /*
+     오늘 기준 상태.
+      state: done | today(오늘 예정) | missed(지났는데 안 함) | upcoming
+      current: 지금 해야 하는 회차. 지난 회차가 여러 개면 가장 최근 것 하나만 (더 뒤의 회차를 끝냈으면 없음)
+      kind: due | done_today | waiting | complete(모든 회차를 마침) | finished(목표일이 지남)
+    */
+    function stateOf(plan, exam, today) {
+        var examIn = daysBetween(today, exam);
+        var items = plan.map(function (r, i) {
+            var state = r.doneOn ? 'done' : (r.date < today ? 'missed' : (r.date === today ? 'today' : 'upcoming'));
+            return { id: r.id, date: r.date, doneOn: r.doneOn, result: r.result, index: i, state: state, final: i === plan.length - 1 };
+        });
+        var current = null, next = null;
+        items.forEach(function (r) {
+            if (r.date <= today) current = r.doneOn ? null : r;
+            else if (!next && !r.doneOn) next = r;
+        });
+        var missed = items.filter(function (r) { return r.state === 'missed'; }).length;
+        var kind;
+        if (examIn < 0) { kind = 'finished'; current = null; next = null; }
+        else if (current) kind = 'due';
+        else if (items.some(function (r) { return r.doneOn === today; })) kind = 'done_today';
+        else if (next) kind = 'waiting';
+        else kind = 'complete';
+        return { examIn: examIn, items: items, current: current, next: next, missed: missed, kind: kind, canReplan: missed > 0 && examIn >= 0 };
+    }
+
+    function complete(plan, id, today, result) {
+        return plan.map(function (r) {
+            return r.id === id && !r.doneOn ? { id: r.id, date: r.date, doneOn: today, result: result || null } : r;
+        });
+    }
+
+    /*
+     놓친 일정 다시 짜기.
+      - 끝낸 회차와 그 결과는 그대로 둔다.
+      - 남은 회차 수를 넘기지 않는다.
+      - 오늘 이미 복습하지 않았다면 첫 회차를 오늘로 잡는다 (밀린 것을 바로 시작).
+      - 남은 기간이 2일 이상이면 마지막 회차는 목표일 전날이다.
+    */
+    function replan(plan, exam, today) {
+        var done = plan.filter(function (r) { return r.doneOn; });
+        var left = plan.length - done.length;
+        var rest = daysBetween(today, exam);
+        if (!left || rest < 0) return plan.slice();
+        var studiedToday = done.some(function (r) { return r.doneOn === today; });
+        var days = (studiedToday ? [] : [0]).concat(offsets(rest));
+        if (days.length > left) {
+            days = left === 1 ? [days[0]] : days.slice(0, left - 1).concat(days[days.length - 1]);
+        }
+        var used = {};
+        done.forEach(function (r) { used[r.id] = true; });
+        var n = 0;
+        var fresh = days.map(function (d) {
+            do { n++; } while (used['r' + n]);
+            return { id: 'r' + n, date: addDays(today, d), doneOn: null, result: null };
+        });
+        return done.concat(fresh).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    }
+
+    /*
+     목표일을 바꿨을 때의 일정.
+      - 끝낸 회차와 결과는 둔다 (백업 형식의 회차 수 한도 때문에 최근 5개까지).
+      - 남은 날짜는 오늘부터 새 목표일까지를 새로 나눈다. 공부한 적 없는 자료에 오늘 복습을 억지로 넣지 않는다.
+      - 끝낸 회차를 합쳐 MAX_ROUNDS를 넘지 않게 하되, 적어도 한 번(목표일 전날)은 남긴다.
+    */
+    var MAX_ROUNDS = 5;
+    function reschedule(plan, exam, today) {
+        var done = plan.filter(function (r) { return r.doneOn; }).slice(-MAX_ROUNDS);
+        var days = offsets(daysBetween(today, exam));
+        var room = Math.max(1, MAX_ROUNDS - done.length);
+        if (days.length > room) days = (room === 1 ? [] : days.slice(0, room - 1)).concat(days[days.length - 1]);
+        var used = {};
+        done.forEach(function (r) { used[r.id] = true; });
+        var n = 0;
+        var fresh = days.map(function (d) {
+            do { n++; } while (used['r' + n]);
+            return { id: 'r' + n, date: addDays(today, d), doneOn: null, result: null };
+        });
+        return done.concat(fresh).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    }
+
+    /*
+     달력에 그릴 날짜 범위: { start: 일요일 날짜, length: 칸 수 }.
+     지난 일정이 있으면 최대 2주 전까지, 앞으로는 마지막 일정이 있는 주까지(적어도 4주) 보여 준다.
+    */
+    var CALENDAR_BACK = 14, CALENDAR_MIN_WEEKS = 4, CALENDAR_MAX_WEEKS = 10;
+    function weekday(date) {
+        var p = date.split('-');
+        return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])).getUTCDay();
+    }
+    function calendarRange(dates, today) {
+        var first = today, last = today;
+        var limit = addDays(today, -CALENDAR_BACK);
+        dates.forEach(function (d) {
+            if (d < first && d >= limit) first = d;
+            if (d > last) last = d;
+        });
+        var start = addDays(first, -weekday(first));
+        var weeks = Math.floor(daysBetween(start, last) / 7) + 1;
+        weeks = Math.max(CALENDAR_MIN_WEEKS, Math.min(CALENDAR_MAX_WEEKS, weeks));
+        return { start: start, length: weeks * 7 };
+    }
+
+    /*
+     큰 자료(강의 PPT 100장 등)는 한 번에 만들 수도, 20문제로 다룰 수도 없다. 줄이 바뀌는 곳을 기준으로
+     target 글자 안팎의 묶음으로 나눈다. 어느 묶음도 max(서버가 한 번에 받는 글자 수)를 넘지 않고, 글자를 버리지 않는다.
+     끝에 아주 짧은 조각이 남으면 앞 묶음에 붙인다.
+    */
+    var PART_TARGET = 8000, PART_MAX = 12000;
+    function splitParts(text, target, max) {
+        target = target || PART_TARGET;
+        max = max || PART_MAX;
+        // PDF에서 불러온 글은 쪽 구분이 있다. 쪽 하나는 한 덩어리로 두고, 너무 긴 쪽만 줄 단위로 푼다
+        var units = [];
+        String(text || '').split(/\n(?=\[\d{1,4}쪽\]\n)/).forEach(function (block) {
+            if (/^\[\d{1,4}쪽\]\n/.test(block) && block.length <= target) units.push(block);
+            else units.push.apply(units, block.split('\n'));
+        });
+        var lines = [];
+        units.forEach(function (line) {
+            // 줄바꿈 없이 아주 긴 줄은 문장 끝(없으면 빈칸)에서 자른다
+            while (line.length > target) {
+                var head = line.slice(0, target);
+                var at = Math.max(head.lastIndexOf('. ') + 1, head.lastIndexOf('다. ') + 2);
+                if (at < target * 0.5) at = head.lastIndexOf(' ');
+                if (at < target * 0.5) at = target;
+                lines.push(line.slice(0, at));
+                line = line.slice(at).replace(/^\s+/, '');
+            }
+            lines.push(line);
+        });
+        var parts = [], current = '';
+        lines.forEach(function (line) {
+            if (current && current.length + 1 + line.length > target) {
+                parts.push(current);
+                current = line;
+            } else current = current ? current + '\n' + line : line;
+        });
+        if (current) parts.push(current);
+        if (parts.length > 1) {
+            var last = parts[parts.length - 1], prev = parts[parts.length - 2];
+            if (last.length < target * 0.4 && prev.length + 1 + last.length <= max) parts.splice(parts.length - 2, 2, prev + '\n' + last);
+        }
+        return parts.map(function (p) { return p.trim(); }).filter(Boolean);
+    }
+
+    function roundName(item) { return item.final ? '최종 복습' : (item.index + 1) + '차 복습'; }
+
+    // ---------- 자료 제공 ----------
+    function questionKey(q) {
+        // 서술형은 정답 낱말이 없어 질문으로 구분한다
+        if (q.kind === 'essay') return 'essay|' + String(q.text).slice(0, 150);
+        return q.answer + '|' + String(q.sentence).slice(0, 80);
+    }
+
+    /*
+     그 회차에 낼 문제.
+      - 순서: 지난번에 틀린 문제 -> 새 문제 -> 푼 지 오래된 문제
+      - 새 문제는 남은 학습 회차(최종 제외, 이번 회차 포함)에 나눠, 최종 복습 전에 한 번씩 만나게 한다.
+        단, 한 회차에 새 문제는 NEW_LIMIT개까지라 회차가 적고 자료가 많으면 남을 수 있다.
+      - 최종 복습은 많이 틀린 문제를 앞에 두고, 남은 새 문제, 그 밖의 문제 순이다.
+      - chance(기록) 함수를 주면(ts-fsrs, recall.js) 틀린 문제와 풀어 본 문제 안에서는
+        "기억하고 있을 가능성"이 낮은 것부터 낸다. 값을 알 수 없으면 위의 순서를 쓴다.
+    */
+    function pickQuestions(quiz, memory, isFinal, learnRounds, chance) {
+        memory = memory || {};
+        var wrong = [], fresh = [], seen = [];
+        quiz.forEach(function (q, order) {
+            var m = memory[questionKey(q)];
+            var p = m && chance ? chance(m) : null;
+            var x = { q: q, order: order, last: m ? m.last : 0, misses: m ? m.misses : 0, chance: typeof p === 'number' ? p : null };
+            (!m ? fresh : (m.wrong ? wrong : seen)).push(x);
+        });
+        function oldest(a, b) { return a.last - b.last || b.misses - a.misses || a.order - b.order; }
+        function hardest(a, b) { return b.misses - a.misses || oldest(a, b); }
+        function weakest(fallback) {
+            return function (a, b) {
+                if (a.chance !== null && b.chance !== null && a.chance !== b.chance) return a.chance - b.chance;
+                return fallback(a, b);
+            };
+        }
+        wrong.sort(weakest(isFinal ? hardest : oldest));
+        seen.sort(weakest(isFinal ? hardest : oldest));
+        var out;
+        if (isFinal) {
+            out = wrong.concat(fresh, seen).slice(0, FINAL_LIMIT);
+        } else {
+            var share = Math.ceil(fresh.length / Math.max(1, learnRounds || 1));
+            var newCount = Math.min(NEW_LIMIT, Math.max(Math.min(SESSION_LIMIT, fresh.length), share));
+            var size = Math.max(SESSION_LIMIT, newCount + Math.min(wrong.length, REVIEW_ROOM));
+            out = wrong.slice(0, size - newCount).concat(fresh.slice(0, newCount));
+            out = out.concat(seen.slice(0, Math.max(0, size - out.length)));
+        }
+        return out.map(function (x) { return x.q; });
+    }
+
+    // 이번 회차를 포함해 남은 학습 회차 수 (최종 복습 제외)
+    function learnRoundsLeft(plan, index) {
+        return plan.filter(function (r, i) { return i >= index && i < plan.length - 1 && !r.doneOn; }).length;
+    }
+
+    function unseenOf(questions, memory) {
+        return questions.filter(function (q) { return !(memory || {})[questionKey(q)]; });
+    }
+
+    // card: ts-fsrs 카드(recall.js). 없으면 이전 카드를 그대로 둔다
+    function recordAnswer(memory, q, right, sessionNo, card) {
+        var out = Object.assign({}, memory);
+        var key = questionKey(q);
+        var before = out[key] || { misses: 0 };
+        out[key] = { last: sessionNo, wrong: right ? 0 : 1, misses: before.misses + (right ? 0 : 1) };
+        var kept = card || before.card;
+        if (kept) out[key].card = kept;
+        return out;
+    }
+
+    /*
+     이 앱은 이미 공부한 내용을 복습하는 데 쓴다. 모든 회차는 문제부터 풀고,
+     틀린 문제의 원문만 다시 본 뒤 다시 푼다. 낼 문제가 없는 자료는 읽기만 한다.
+    */
+    function sessionSteps(hasQuiz) {
+        return hasQuiz ? ['quiz', 'reread'] : ['read'];
+    }
+
+    /*
+     틀린 빈칸 문제를 복습 정리의 어느 묶음에서 다시 볼지 고른다.
+     blocks: [{ title, points, hits: { 정리 문장 번호: [그 문장에 해당하는 원문] } }] (정리의 순서대로)
+     loose: 정리에 없어 원문 문장으로 보여 줄 문제
+    */
+    function reviewBlocks(notes, wrongQuestions) {
+        var found = {}, loose = [];
+        wrongQuestions.forEach(function (q) {
+            if (q.kind === 'essay') return;
+            for (var b = 0; b < notes.length; b++) {
+                var points = notes[b].points;
+                for (var p = 0; p < points.length; p++) {
+                    if (points[p].sources.indexOf(q.sentence) < 0) continue;
+                    var block = found[b] || (found[b] = { title: notes[b].title, points: points, hits: {} });
+                    var list = block.hits[p] || (block.hits[p] = []);
+                    if (list.indexOf(q.sentence) < 0) list.push(q.sentence);
+                    return;
+                }
+            }
+            loose.push(q);
+        });
+        return {
+            blocks: Object.keys(found).sort(function (a, b) { return a - b; }).map(function (k) { return found[k]; }),
+            loose: loose
+        };
+    }
+
+    // 주어진 문제들의 근거 문장. 같은 문장의 읽을거리가 있으면 함께 보여 준다.
+    function reviewList(headlines, wrongQuestions) {
+        var seen = {}, out = [];
+        wrongQuestions.forEach(function (q) {
+            if (seen[q.sentence]) return;
+            seen[q.sentence] = true;
+            var hit = headlines.filter(function (h) { return h.full === q.sentence; })[0];
+            var item = { headline: hit ? hit.headline : '', full: q.sentence };
+            if (hit && hit.extra && hit.extra.length) item.extra = hit.extra;
+            out.push(item);
+        });
+        return out;
+    }
+
+    globalThis.Course = {
+        SESSION_LIMIT: SESSION_LIMIT, FINAL_LIMIT: FINAL_LIMIT,
+        addDays: addDays, daysBetween: daysBetween, offsets: offsets, createPlan: createPlan,
+        stateOf: stateOf, complete: complete, replan: replan, reschedule: reschedule, calendarRange: calendarRange, roundName: roundName,
+        questionKey: questionKey, pickQuestions: pickQuestions, learnRoundsLeft: learnRoundsLeft, unseenOf: unseenOf, recordAnswer: recordAnswer,
+        sessionSteps: sessionSteps, reviewList: reviewList, reviewBlocks: reviewBlocks, splitParts: splitParts, PART_TARGET: PART_TARGET, PART_MAX: PART_MAX
+    };
+})();
