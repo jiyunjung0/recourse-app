@@ -12,6 +12,9 @@
     var NEW_LIMIT = 20;                    // 한 회차에 새로 내는 문제의 최대 수
     var REVIEW_ROOM = 6;                   // 새 문제가 많아도 틀린 문제에 남겨 두는 자리
     var FINAL_LIMIT = 20;                  // 최종 복습의 문제 수
+    var DAILY_BUDGET = 80;                 // 하루에 풀 문제의 대략적인 상한. 단원이 많이 겹치는 날에만 적용한다
+    var DAILY_FREE_UNITS = 4;              // 오늘 복습할 단원이 이 수 이하면 단원마다 원래 분량(최대 20문제)을 낸다
+    var MIN_PER_UNIT = 8;                  // 겹치는 날에도 단원마다 이만큼은 낸다 (그래서 단원이 아주 많으면 예산을 넘는다)
 
     function dayNum(s) { var p = s.split('-'); return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000); }
     function dateOf(n) { return new Date(n * 86400000).toISOString().slice(0, 10); }
@@ -200,7 +203,17 @@
       - chance(기록) 함수를 주면(ts-fsrs, recall.js) 틀린 문제와 풀어 본 문제 안에서는
         "기억하고 있을 가능성"이 낮은 것부터 낸다. 값을 알 수 없으면 위의 순서를 쓴다.
     */
-    function pickQuestions(quiz, memory, isFinal, learnRounds, chance) {
+    /*
+     오늘 복습할 단원이 많은 날(시험 전날에 최종 복습이 몰리는 경우 등)의 단원당 문제 수 상한. 0이면 상한 없음.
+     4개 이하면 단원마다 원래 분량이고, 5개부터는 하루 약 80문제가 되도록 나눈다(단원당 8문제 미만으로는 줄이지 않는다).
+     줄일 때는 틀린 문제와 잊었을 가능성이 높은 문제부터 내고, 못 낸 문제는 다음 복습에 나온다.
+    */
+    function dailyCap(dueUnits) {
+        if (dueUnits <= DAILY_FREE_UNITS) return 0;
+        return Math.max(MIN_PER_UNIT, Math.floor(DAILY_BUDGET / dueUnits));
+    }
+
+    function pickQuestions(quiz, memory, isFinal, learnRounds, chance, cap) {
         memory = memory || {};
         var wrong = [], fresh = [], seen = [];
         quiz.forEach(function (q, order) {
@@ -229,6 +242,7 @@
             out = wrong.slice(0, size - newCount).concat(fresh.slice(0, newCount));
             out = out.concat(seen.slice(0, Math.max(0, size - out.length)));
         }
+        if (cap && out.length > cap) out = out.slice(0, cap);
         return out.map(function (x) { return x.q; });
     }
 
@@ -305,7 +319,7 @@
         SESSION_LIMIT: SESSION_LIMIT, FINAL_LIMIT: FINAL_LIMIT,
         addDays: addDays, daysBetween: daysBetween, offsets: offsets, createPlan: createPlan,
         stateOf: stateOf, complete: complete, replan: replan, reschedule: reschedule, calendarRange: calendarRange, roundName: roundName,
-        questionKey: questionKey, pickQuestions: pickQuestions, learnRoundsLeft: learnRoundsLeft, unseenOf: unseenOf, recordAnswer: recordAnswer,
+        questionKey: questionKey, pickQuestions: pickQuestions, dailyCap: dailyCap, learnRoundsLeft: learnRoundsLeft, unseenOf: unseenOf, recordAnswer: recordAnswer,
         sessionSteps: sessionSteps, reviewList: reviewList, reviewBlocks: reviewBlocks, splitParts: splitParts, PART_TARGET: PART_TARGET, PART_MAX: PART_MAX
     };
 })();

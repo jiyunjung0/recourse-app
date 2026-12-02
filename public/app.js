@@ -72,15 +72,22 @@
         });
         return keys.map(function (key) { return map[key]; });
     }
-    function roundSize(it) { return Math.min(it.quiz.length, Course.FINAL_LIMIT); }
+    // 오늘 복습할 단원이 많으면 단원마다 낼 문제 수를 줄인다 (0이면 그대로). loadItems가 그날의 단원 수로 정한다
+    var capToday = 0;
+    function roundSize(it) {
+        var n = Math.min(it.quiz.length, Course.FINAL_LIMIT);
+        return it.st.kind === 'due' && capToday ? Math.min(n, capToday) : n;
+    }
     function totalSize(list) { return list.reduce(function (sum, it) { return sum + roundSize(it); }, 0); }
     // 시험까지 2일 이상 남아야 새 단원의 복습 날짜를 잡을 수 있다
     function canAddUnit(it) { return !it.e.sample && it.st.examIn >= 2; }
 
     function loadItems() {
-        return loadEntries().map(function (e) {
+        var items = loadEntries().map(function (e) {
             return { e: e, st: Course.stateOf(e.plan, e.exam_date, today), headlines: Headlines.build(e), notes: Headlines.notes(e), quiz: Headlines.quiz(e) };
         });
+        capToday = Course.dailyCap(items.filter(function (i) { return i.st.kind === 'due'; }).length);
+        return items;
     }
 
     function notice(text) {
@@ -214,7 +221,7 @@
     // 그 회차에 제공할 것: 풀 문제와 진행 순서
     function sessionPlan(e, reviews, item, quiz) {
         return {
-            questions: Course.pickQuestions(quiz, e.memory, item.final, Course.learnRoundsLeft(reviews, item.index), chanceToday),
+            questions: Course.pickQuestions(quiz, e.memory, item.final, Course.learnRoundsLeft(reviews, item.index), chanceToday, capToday),
             steps: Course.sessionSteps(quiz.length > 0)
         };
     }
@@ -471,6 +478,10 @@
         var dueList = sorted.filter(function (i) { return i.st.kind === 'due'; });
         var main = (dueList.length ? dueList : sorted).slice(0, 1);
         var later = dueList.slice(1);
+        // 단원이 많이 겹치면 줄였다고 알린다
+        var capNote = $('capNote');
+        capNote.hidden = !capToday || !dueList.length;
+        capNote.textContent = '오늘 복습할 단원이 ' + dueList.length + '개라서 단원마다 틀렸거나 잊었을 가능성이 높은 문제부터 ' + capToday + '문제만 냅니다. 못 푼 문제는 다음 복습에 나옵니다.';
         $('dueBox').hidden = !later.length;
         $('dueList').innerHTML = '';
         later.forEach(function (it) { $('dueList').appendChild(startRow(it)); });
@@ -776,6 +787,7 @@
         if (!e) return;
         var st = Course.stateOf(e.plan, e.exam_date, today);
         if (!st.current) return render();
+        loadItems();      // 오늘 복습할 단원 수에 맞춰 문제 수를 정한다
         var headlines = Headlines.build(e);
         var plan = sessionPlan(e, st.items, st.current, Headlines.quiz(e));
         S = {

@@ -121,6 +121,16 @@ test('목표일 당일에는 오늘 한 번만 남는다', () => assert.deepEqua
 // ---------- 자료 제공 ----------
 const QUIZ = Array.from({ length: 30 }, (_, i) => ({ text: `${i}번 ____`, answer: `답${i}`, sentence: `${i}번 답${i}` }));
 
+test('오늘 복습할 단원이 많으면 단원당 문제 수를 줄이고, 적은 날은 줄이지 않는다', () => {
+    assert.deepEqual([1, 4].map((n) => C.dailyCap(n)), [0, 0]);
+    assert.deepEqual([5, 6, 8, 12, 40].map((n) => C.dailyCap(n)), [16, 13, 10, 8, 8]);
+    const memory = C.recordAnswer({}, QUIZ[3], false, 1);
+    const picked = C.pickQuestions(QUIZ, memory, true, undefined, undefined, 8);
+    assert.equal(picked.length, 8);
+    assert.equal(picked[0], QUIZ[3], '틀린 문제가 줄인 목록에서도 맨 앞이다');
+    assert.equal(C.pickQuestions(QUIZ, {}, true, undefined, undefined, 0).length, 20);
+    assert.equal(C.pickQuestions(QUIZ.slice(0, 5), {}, false, 3, undefined, 8).length, 5);
+});
 test('단원 하나(최대 20문제)는 한 회차에 다 낸다. 최종 복습도 20문제까지', () => {
     assert.equal(C.pickQuestions(QUIZ.slice(0, 18), {}, false, 3).length, 18);
     assert.equal(C.pickQuestions(QUIZ, {}, false, 3).length, 20);
