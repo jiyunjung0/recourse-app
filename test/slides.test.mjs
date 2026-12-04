@@ -105,3 +105,58 @@ test('앱의 문제 만들기: 슬라이드면 구조 문제, 읽을거리는 �
     assert.ok(reads.some((h) => h.headline === 'Basic Terms' && h.full.includes('stomata')));
     assert.ok(quiz.every((q) => reads.some((h) => h.full === q.sentence)), '문제의 근거는 읽을거리에 있다');
 });
+
+test('영어 줄글 빈칸: 품사 판별기(compromise)가 있으면 정답은 명사이고 동사·꾸밈말은 고르지 않는다', async () => {
+    const nlp = (await import('../public/vendor/compromise-two.mjs')).default;
+    const lines = [
+        'Users can scroll through lists of options on the screen quickly.',
+        'The mouse controls the cursor as a point of entry to the display.',
+        'Designers evaluate prototypes with real users during development.',
+        'Working memory holds a few items at a time for processing.',
+        'Affordance describes an attribute of an object that suggests its use.',
+        'Feedback returns information about what action has been completed.',
+    ];
+    const plain = S.englishQuiz(lines, 6);
+    S.useTagger(nlp);
+    try {
+        assert.equal(S.hasTagger(), true);
+        const tagged = S.englishQuiz(lines, 6);
+        assert.ok(tagged.length >= 4, `문제 수 ${tagged.length}`);
+        const verbs = ['scroll', 'controls', 'evaluate', 'holds', 'describes', 'suggests', 'returns', 'completed', 'quickly'];
+        assert.ok(tagged.every((q) => !verbs.includes(q.answer.toLowerCase())), tagged.map((q) => q.answer).join(', '));
+        assert.ok(tagged.every((q) => q.text.includes('____') && q.text.replace('____', q.answer) === q.sentence));
+        assert.ok(plain.length >= 1);
+    } finally { S.useTagger(null); }
+    assert.equal(S.hasTagger(), false);
+});
+
+test('쪽 가운데에 읽힌 슬라이드 번호는 목록 항목이 아니다', () => {
+    const text = [page(4, '22 interface types covered', '4', '1. Command', '2. Graphical', '3. Multimedia'), page(5, 'Other things', '• one', '• two', '• three')].join('\n');
+    const card = S.allCards(text).find((c) => c.kind === 'list');
+    assert.ok(card);
+    assert.ok(!card.answer.split('\n').includes('4'), card.answer);
+    assert.ok(card.answer.split('\n').includes('Command'));
+});
+
+test('품사 판별기가 있으면 동사로 시작하는 서술은 용어 문제로 만들지 않는다', async () => {
+    const nlp = (await import('../public/vendor/compromise-two.mjs')).default;
+    S.useTagger(nlp);
+    try {
+        const text = page(1, 'Virtual reality', '• Provides different viewpoints: first and third person', '• Pop-up: shows a small menu when the button is pressed');
+        const terms = S.allCards(text).filter((c) => c.kind === 'term').map((c) => c.answer);
+        assert.ok(!terms.includes('Provides different viewpoints'), String(terms));
+        assert.ok(terms.includes('Pop-up'), String(terms));
+    } finally { S.useTagger(null); }
+});
+
+test('되풀이되는 제목이나 진행용 제목은 정답이 하나로 정해지지 않으므로 문제로 만들지 않는다', () => {
+    const text = [
+        page(1, 'Research and design considerations', '• Form, name types and structure are key', '• Consider the user group', '• Think about context of use'),
+        page(2, 'Research and design considerations', '• Can be combined with speech and touch input', '• Needs a lot of training data', '• Works poorly in noise'),
+        page(3, 'Activity', '• Sketch icons for a digital camera', '• Compare them with a partner', '• Discuss the differences'),
+        page(4, 'Affordances', '• Refers to an attribute of an object that allows people to know how to use it', '• For example a mouse button invites pushing')
+    ].join('\n');
+    const cards = S.allCards(text);
+    assert.ok(!cards.some((c) => /research and design|activity/i.test(c.answer) || /research and design|activity/i.test(c.text)), JSON.stringify(cards));
+    assert.ok(cards.some((c) => c.answer === 'Affordances'));
+});

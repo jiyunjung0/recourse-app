@@ -37,3 +37,9 @@ test('긴 자료: 앞부분만이 아니라 전체에서 읽을거리와 문제�
     assert.ok(positions.at(-1) > 200, String(positions));
     assert.deepEqual(positions, [...positions].sort((a, b) => a - b));
 });
+
+test('문장 자르기: 슬라이드 글머리표(‒ ▪ ➢)는 문장에 남기지 않는다', async () => {
+    const { default: assert } = await import('node:assert/strict');
+    const out = globalThis.Headlines.sentences(['‒ Lists of options that can be scrolled through', '▪ A mouse controls the cursor on the screen', '➢ Menus and icons are shown on screen'].join('\n'));
+    assert.deepEqual(out, ['Lists of options that can be scrolled through', 'A mouse controls the cursor on the screen', 'Menus and icons are shown on screen']);
+});

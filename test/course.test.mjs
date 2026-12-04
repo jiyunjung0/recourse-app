@@ -284,15 +284,18 @@ const noSpace = (t) => t.replace(/\s/g, '');
 
 test('작은 자료는 나누지 않는다', () => {
     assert.deepEqual(C.splitParts('짧은 자료이다.'), ['짧은 자료이다.']);
-    assert.equal(C.splitParts(slides(20)).length, 1);
+    assert.equal(C.splitParts(slides(10)).length, 1);
+    assert.equal(C.splitParts(slides(15)).length, 1, '4,500자 안팎의 1.5배까지는 한 단원');
     assert.deepEqual(C.splitParts('  '), []);
 });
 test('강의 슬라이드 120장: 글자를 버리지 않고, 순서대로, 서버 한도 안의 묶음으로 나눈다', () => {
     const text = slides(120);
     const parts = C.splitParts(text);
-    assert.ok(parts.length >= 4 && parts.length <= 7, String(parts.length));
+    assert.ok(parts.length >= 7 && parts.length <= 9, String(parts.length));
     assert.ok(parts.every((p) => p.length <= C.PART_MAX));
     assert.ok(parts.slice(0, -1).every((p) => p.length > C.PART_TARGET * 0.8));
+    const sizes = parts.map((p) => p.length);
+    assert.ok(Math.max(...sizes) < Math.min(...sizes) * 1.5, '단원 크기가 고르다: ' + sizes);
     assert.equal(noSpace(parts.join('\n')), noSpace(text));
 });
 test('줄바꿈이 없는 긴 글과 끊을 곳이 없는 글도 한도 안에서 나눈다', () => {
@@ -303,7 +306,7 @@ test('줄바꿈이 없는 긴 글과 끊을 곳이 없는 글도 한도 안에�
     }
 });
 test('끝에 남는 아주 짧은 조각은 앞 묶음에 붙인다', () => {
-    const parts = C.splitParts('가'.repeat(7900) + '\n' + '나'.repeat(500));
+    const parts = C.splitParts('가'.repeat(4400) + '\n' + '나'.repeat(300));
     assert.equal(parts.length, 1);
 });
 
@@ -425,4 +428,14 @@ test('재복습: 목표일이 3일보다 가까우면 그대로 둔다', () => {
     const exam = C.addDays(SPREAD_START, 10), today = C.addDays(SPREAD_START, 8);
     const plan = C.createPlan(SPREAD_START, exam);
     assert.deepEqual(C.intensify(plan, exam, today), plan);
+});
+
+test('큰 자료는 단원 크기가 고르다: 36쪽을 앞 32쪽 + 뒤 4쪽처럼 나누지 않는다', () => {
+    const deck = Array.from({ length: 36 }, (_, i) => `[${i + 1}쪽]\n` + 'Heading\n' + ('• one short line about the topic\n').repeat(Math.round(8 + (i % 3) * 3))).join('\n');
+    const parts = C.splitParts(deck);
+    const sizes = parts.map((p) => p.length);
+    assert.ok(parts.length >= 2);
+    assert.ok(Math.max(...sizes) < Math.min(...sizes) * 1.4, String(sizes));
+    assert.ok(parts.every((p) => /^\[\d+쪽\]\n/.test(p)));
+    assert.equal(noSpace(parts.join('\n')), noSpace(deck));
 });

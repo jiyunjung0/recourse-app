@@ -51,14 +51,18 @@ def _object(properties):
 
 
 _TEXT = {'type': 'string'}
-_POINTS = _array_of({'text': _TEXT, 'refs': {'type': 'array', 'items': {'type': 'integer'}}})
+_REFS = {'type': 'array', 'items': {'type': 'integer'}}
+_POINTS = _array_of({'text': _TEXT, 'refs': _REFS})
+_NOTE_POINTS = _array_of({'label': _TEXT, 'text': _TEXT, 'refs': _REFS})
 
 # Claude와 Gemini는 이 모양의 JSON으로만 답하게 정할 수 있다
 SCHEMA = _object({
-    'notes': _array_of({'title': _TEXT, 'points': _POINTS}),
+    'notes': _array_of({'title': _TEXT, 'kind': {'type': 'string', 'enum': ['list', 'compare', 'cause', 'steps']},
+                        'summary': _object({'text': _TEXT, 'refs': _REFS}), 'points': _NOTE_POINTS}),
     'essays': _array_of({'type': {'type': 'string', 'enum': ['explain', 'compare', 'argument', 'process']},
                          'question': _TEXT, 'items': _POINTS}),
     'quizzes': _array_of({'sentence_no': {'type': 'integer'}, 'answer': _TEXT}),
+    'judges': _array_of({'ref': {'type': 'integer'}, 'statement': _TEXT, 'truth': {'type': 'boolean'}}),
 })
 
 

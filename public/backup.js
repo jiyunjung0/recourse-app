@@ -56,6 +56,8 @@
         return out;
     }
 
+    var NOTE_KINDS = ['list', 'compare', 'cause', 'steps'];
+
     function generated(value) {
         if (!isObject(value) || !Array.isArray(value.headlines) || !Array.isArray(value.quiz)) return undefined;
         var out = {
@@ -74,7 +76,10 @@
                 })
         };
         var notes = (Array.isArray(value.notes) ? value.notes : []).slice(0, 20).filter(isObject).map(function (b) {
-            return { title: isText(b.title, 200) ? b.title : '', points: points(b.points) };
+            var block = { title: isText(b.title, 200) ? b.title : '', kind: NOTE_KINDS.indexOf(b.kind) >= 0 ? b.kind : 'list', points: points(b.points) };
+            var sum = isObject(b.summary) ? points([b.summary])[0] : null;
+            if (sum) block.summary = sum;
+            return block;
         }).filter(function (b) { return b.points.length; });
         var essays = (Array.isArray(value.essays) ? value.essays : []).slice(0, 20)
             .filter(function (e) { return isObject(e) && isText(e.question, 500) && e.question; })
@@ -82,6 +87,10 @@
                 var type = ['explain', 'compare', 'argument', 'process'].indexOf(e.type) >= 0 ? e.type : 'explain';
                 return { type: type, question: e.question, items: points(e.items) };
             }).filter(function (e) { return e.items.length; });
+        var judges = (Array.isArray(value.judges) ? value.judges : []).slice(0, 30)
+            .filter(function (j) { return isObject(j) && isText(j.text, 500) && j.text && typeof j.truth === 'boolean' && isText(j.sentence, 5000) && j.sentence; })
+            .map(function (j) { return { text: j.text, truth: j.truth, sentence: j.sentence }; });
+        if (judges.length) out.judges = judges;
         if (notes.length) out.notes = notes;
         if (essays.length) out.essays = essays;
         return out;
@@ -95,6 +104,7 @@
                 var item = { text: p.text, sources: p.sources.filter(function (s) { return isText(s, 5000); }).slice(0, 4) };
                 if (Array.isArray(p.extra)) item.extra = p.extra.filter(function (w) { return isText(w, 60); }).slice(0, 20);
                 if (p.verbatim) item.verbatim = true;
+                if (isText(p.label, 60) && p.label) item.label = p.label;
                 return item;
             }).filter(function (p) { return p.sources.length; });
     }

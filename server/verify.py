@@ -28,8 +28,20 @@ MAX_POINT_LENGTH = 130
 MAX_TITLE_LENGTH = 40
 MAX_QUESTION_LENGTH = 160
 ESSAY_TYPES = ('explain', 'compare', 'argument', 'process')
+# O/X 판단 문제의 최대 개수: (이 길이까지, 개수)
+JUDGE_SIZES = [(600, 2), (4000, 4), (10 ** 9, 6)]
+MAX_STATEMENT_LENGTH = 130
+MIN_SIMILAR, MAX_SIMILAR = 0.5, 0.97     # 틀린 진술은 원문과 꽤 비슷하되 같지는 않아야 한다 (한 곳만 바꾼 것)
+# 틀린 진술이 원문과 어긋난다고 코드가 확인할 수 있는 이유들 (meaning.py의 확인 규칙이 찾아낸 것)
+DISTORTIONS = ('원문에 없는 숫자', '원문에 없는 수량 표현', '긍정과 부정이 원문과 다름', '늘고 줄기 같은 방향이 원문과 반대',
+               '다른 문장의 낱말을 섞음', '원문 낱말에 뜻을 바꾸는 접두사가 붙음')
+NOTE_KINDS = ('list', 'compare', 'cause', 'steps')
+MAX_LABEL_LENGTH = 24
+MAX_SUMMARY_LENGTH = 100
+COPY_LIMIT = 0.7        # 원문 문장과 이만큼 같으면 옮겨 적은 것으로 센다 (글자 두 개씩 묶어 비교한 값)
 
-_BULLET = re.compile(r'^[\s\-•·*]+')
+_BULLET = re.compile(r'^[\s\-*•·▪▫■□●○◦◆◇▶▷►✓✔※➢➔➤➜‒–—−]+')
+_PAGE_MARK = re.compile(r'^\[(\d{1,4})쪽\]$')      # PDF에서 불러온 글의 쪽 구분 (public/pdf-import.js)
 _LIST_NUMBER = re.compile(r'^\d{1,2}[.)]\s+')
 _NUMBER = re.compile(r'\d+(?:,\d{3})*(?:\.\d+)?')
 _WORD_CHAR = re.compile(r'[0-9A-Za-z가-힣]')
@@ -88,18 +100,39 @@ def is_noise(line):
     return is_metadata(line) or looks_like_formula(line)
 
 
+class SentenceList(list):
+    """문장 목록. PDF의 쪽 구분이 있었으면 문장마다 몇 쪽인지(pages, 모르면 0)를 함께 가진다."""
+    pages = None
+
+
 def split_sentences(text):
-    """문장 나누기. 웹앱(public/headlines.js)의 sentences와 같은 규칙이다. 수식과 머리말·꼬리말 줄은 뺀다."""
-    out = []
+    """
+    문장 나누기. 웹앱(public/headlines.js)의 sentences와 같은 규칙이다. 수식과 머리말·꼬리말 줄은 뺀다.
+    "[3쪽]" 줄이 있으면 문장마다 쪽 번호를 .pages에 남긴다 (AI에게 슬라이드의 쪽 구분을 알려 주려는 것).
+    """
+    out, pages, page, title = SentenceList(), [], 0, False
     for line in str(text or '').split('\n'):
+        mark = _PAGE_MARK.match(line.strip())
+        if mark:
+            page, title = int(mark.group(1)), True
+            continue
         if is_noise(line):
             continue
         for part in re.sub(r'([.!?。])\s+', r'\1\n', line).split('\n'):
             part = _LIST_NUMBER.sub('', _BULLET.sub('', part))
             part = re.sub(r'\s+', ' ', part).strip()
-            if len(part) >= 8 and not is_noise(part):
+            # 쪽의 첫 줄은 슬라이드 제목이라 짧아도 남긴다 (AI가 항목을 제목과 함께 읽게 하려는 것)
+            if (len(part) >= 8 or (title and len(part) >= 3 and re.search(r'[A-Za-z가-힣]', part))) and not is_noise(part):
                 out.append(part)
+                pages.append(page)
+                title = False
+    out.pages = pages if any(pages) else None
     return out
+
+
+def judge_limit(sentences):
+    length = sum(len(s) for s in sentences)
+    return next(n for bound, n in JUDGE_SIZES if length <= bound)
 
 
 def limits(sentences):
@@ -210,6 +243,30 @@ def _list(value):
     return value if isinstance(value, list) else []
 
 
+def _bigrams(text):
+    flat = re.sub(r'[\W_]+', '', nlp.squash(text))
+    return {flat[i:i + 2] for i in range(len(flat) - 1)} or {flat}
+
+
+def similarity(a, b):
+    """두 글이 얼마나 같은지 0~1. 글자 두 개씩 묶어 겹치는 정도(Dice)로 잰다. 띄어쓰기와 기호는 무시한다."""
+    x, y = _bigrams(a), _bigrams(b)
+    return 2 * len(x & y) / (len(x) + len(y)) if x and y else 0.0
+
+
+def copy_score(text, sources):
+    """AI가 쓴 문장이 근거 원문 중 하나를 얼마나 그대로 옮겼는지"""
+    return max((similarity(text, source) for source in sources), default=0.0)
+
+
+def _label(value, document):
+    """항목의 짧은 이름. 길거나 자료에 없는 이름이나 숫자가 있으면 비운다 (이름은 없어도 정리는 된다)."""
+    label = _clean(value)
+    if not label or len(label) > MAX_LABEL_LENGTH or _outside(label, document, titled=True):
+        return ''
+    return label
+
+
 def check_point(sentences, item):
     """
     정리 문장이나 채점 항목 하나. (결과 또는 None, 이유 또는 None)
@@ -230,7 +287,14 @@ def check_point(sentences, item):
     if problem:
         sources = [sentences[i - 1] for i in refs[:2]]
         return {'text': ' '.join(sources), 'sources': sources, 'extra': [], 'verbatim': True}, problem
-    return {'text': text, 'sources': [sentences[i - 1] for i in refs], 'extra': new_words}, None
+    sources = [sentences[i - 1] for i in refs]
+    point = {'text': text, 'sources': sources, 'extra': new_words}
+    label = _label(item.get('label'), ' '.join(sentences))
+    if label:
+        point['label'] = label
+    if copy_score(text, sources) >= COPY_LIMIT:
+        point['copy'] = True
+    return point, None
 
 
 def _points(sentences, values, limit, rejected):
@@ -257,6 +321,29 @@ def _outside(text, document, titled=False):
     return None
 
 
+def _summary(sentences, value):
+    """묶음의 한 문장 결론. 확인을 통과하지 못하면 원문으로 바꾸지 않고 없앤다 (원문 복사는 결론이 아니다)."""
+    if not isinstance(value, dict):
+        return None
+    point, reason = check_point(sentences, value)
+    if reason or not point or len(point['text']) > MAX_SUMMARY_LENGTH:
+        return None
+    point.pop('label', None)
+    return point
+
+
+def _kind(value, points):
+    """묶음의 틀. 틀에 필요한 것이 모자라면 목록으로 돌린다."""
+    kind = value if value in NOTE_KINDS else 'list'
+    if kind == 'compare' and sum(bool(p.get('label')) for p in points) < 2:
+        return 'list'
+    if kind in ('cause', 'steps') and len(points) < 2:
+        return 'list'
+    if kind == 'steps' and not all(p.get('label') for p in points):
+        return 'list'
+    return kind
+
+
 def check_notes(sentences, value, limit):
     document = ' '.join(sentences)
     out, rejected, used = [], [], set()
@@ -271,7 +358,11 @@ def check_notes(sentences, value, limit):
         title = _clean(block.get('title'))
         if len(title) > MAX_TITLE_LENGTH or _outside(title, document, titled=True):
             title = ''
-        out.append({'title': title, 'points': points})
+        item = {'title': title, 'kind': _kind(block.get('kind'), points), 'points': points}
+        summary = _summary(sentences, block.get('summary'))
+        if summary:
+            item['summary'] = summary
+        out.append(item)
     return out, rejected
 
 
@@ -312,6 +403,146 @@ def written_points(result):
     return notes, items
 
 
+def check_judge(sentences, item, seen_sources):
+    """
+    O/X 문제 하나. (결과 또는 None, 버리는 이유 또는 None)
+    맞는 진술(truth=true)은 정리 문장과 같은 확인을 통과해야 한다.
+    틀린 진술(truth=false)은 근거 문장과 비슷하면서, 확인 규칙이 "원문과 어긋남"으로 찾아낸 것만 통과한다.
+    그래서 AI가 틀리다고 한 진술이 실제로는 맞는 말인 경우를 코드로 걸러낸다. 정답 설명은 원문 문장이다.
+    """
+    refs = item.get('ref')
+    source = _source_of(sentences, refs)
+    statement = _clean(item.get('statement'))
+    truth = item.get('truth')
+    if not source or type(truth) is not bool:
+        return None, '근거 문장이나 정답이 없음'
+    if not 8 <= len(statement) <= MAX_STATEMENT_LENGTH:
+        return None, '진술 길이가 맞지 않음'
+    if refs in seen_sources:
+        return None, '한 문장에서 둘 이상'
+    problem, _words = check_statement(statement, sentences, [refs])
+    if truth:
+        if problem:
+            return None, problem
+    else:
+        if problem not in DISTORTIONS:
+            return None, '틀린 진술이 원문과 어긋나는지 확인할 수 없음'
+        if problem == '원문에 없는 숫자' and not numbers_in(source):
+            return None, '원문에 없는 숫자를 더했을 뿐 바꾼 것이 아님'
+        if not MIN_SIMILAR <= similarity(statement, source) <= MAX_SIMILAR:
+            return None, '틀린 진술이 원문과 너무 다르거나 같음'
+    seen_sources.add(refs)
+    return {'text': statement, 'truth': truth, 'sentence': source}, None
+
+
+def check_judges(sentences, value, limit):
+    out, rejected, seen_sources, seen = [], [], set(), set()
+    for item in _list(value):
+        if not isinstance(item, dict):
+            rejected.append('형식이 잘못된 항목')
+            continue
+        judge, reason = check_judge(sentences, item, seen_sources)
+        if reason:
+            rejected.append(reason)
+        elif nlp.squash(judge['text']) in seen:
+            rejected.append('중복 항목')
+        elif len(out) < limit:
+            seen.add(nlp.squash(judge['text']))
+            out.append(judge)
+    return out, rejected
+
+
+def copy_stats(result):
+    """복습 정리 문장 중 원문을 그대로 옮긴 것. (전체 수, 옮긴 수) 원문으로 바뀐 문장도 옮긴 것으로 센다."""
+    total = copied = 0
+    for block in result.get('notes', []):
+        for p in block['points']:
+            total += 1
+            copied += bool(p.get('verbatim') or p.get('copy'))
+    return total, copied
+
+
+def covered_indexes(result, sentences):
+    '''복습 자료(정리·서술형·O/X·빈칸·읽을거리)가 근거로 삼은 문장의 번호(0부터).'''
+    index = {}
+    for i, sentence in enumerate(sentences):
+        index.setdefault(sentence, i)
+    seen = set()
+
+    def take(value):
+        if value in index:
+            seen.add(index[value])
+
+    for block in result.get('notes', []):
+        for source in (block.get('summary') or {}).get('sources', []):
+            take(source)
+        for point in block['points']:
+            for source in point['sources']:
+                take(source)
+    for essay in result.get('essays', []):
+        for item in essay['items']:
+            for source in item['sources']:
+                take(source)
+    for key in ('quiz', 'judges'):
+        for item in result.get(key, []):
+            take(item['sentence'])
+    for item in result.get('headlines', []):
+        take(item['full'])
+    return seen
+
+
+def coverage(result, sentences):
+    '''
+    복습 자료가 원문의 어디까지 다루는가. 어느 범위가 빠지는지 보려는 측정이다.
+    돌려주는 값: (다룬 문장 수, 전체 문장 수, 다룬 쪽 수, 전체 쪽 수). 쪽 구분이 없는 자료는 쪽 수가 0이다.
+    '''
+    seen = covered_indexes(result, sentences)
+    pages = getattr(sentences, 'pages', None)
+    if not pages:
+        return len(seen), len(sentences), 0, 0
+    every = {p for p in pages if p}
+    return len(seen), len(sentences), len({pages[i] for i in seen if pages[i]}), len(every)
+
+
+GAP_CHUNK = 10          # 쪽 구분이 없는 자료는 문장 10개를 한 범위로 본다
+GAP_MIN_REGIONS = 3     # 빠진 범위가 이보다 적으면 다시 묻지 않는다
+GAP_RATIO = 0.25        # 전체 범위의 이 비율 이상이 빠졌을 때만 다시 묻는다
+
+
+def regions(sentences):
+    '''자료를 쪽(없으면 문장 10개) 단위의 범위로 나눈다. 범위마다 문장 번호 목록.'''
+    pages = getattr(sentences, 'pages', None)
+    if pages:
+        out = {}
+        for i, page in enumerate(pages):
+            out.setdefault(page or 0, []).append(i)
+        return list(out.values())
+    return [list(range(i, min(i + GAP_CHUNK, len(sentences)))) for i in range(0, len(sentences), GAP_CHUNK)]
+
+
+def gaps(result, sentences):
+    '''
+    복습 자료가 한 문장도 다루지 않은 범위. 소제목뿐이거나 짧은 범위는 뺀다.
+    (빠진 범위들의 문장 번호 목록, 전체 범위 수)
+    '''
+    seen = covered_indexes(result, sentences)
+    every = regions(sentences)
+    out = []
+    for region in every:
+        body = [i for i in region if not is_heading(sentences[i])]
+        if (len(body) >= 2 or sum(len(sentences[i]) for i in body) >= 60) and not any(i in seen for i in region):
+            out.append(region)
+    return out, len(every)
+
+
+def subset(sentences, indexes):
+    '''고른 문장만 모은 문장 목록. 쪽 번호도 함께 가져간다.'''
+    out = SentenceList(sentences[i] for i in indexes)
+    pages = getattr(sentences, 'pages', None)
+    out.pages = [pages[i] for i in indexes] if pages else None
+    return out
+
+
 def _quiz_from(source, answer):
     if not answer:
         return None, '빈 정답'
@@ -337,7 +568,7 @@ def check_quiz(sentences, item):
         return None, '근거 문장 없음'
     answer = str(item.get('answer') or '').strip()
     if answer:
-        answer = nlp.strip_particles(answer)
+        answer = nlp.strip_particles(answer.rstrip('.,;:!?'))
     return _quiz_from(source, answer)
 
 
@@ -364,6 +595,7 @@ def verify(sentences, generated):
     max_notes, max_essays = review_limits(sentences)
     notes, rejected_n = check_notes(sentences, generated.get('notes'), max_notes)
     essays, rejected_e = check_essays(sentences, generated.get('essays'), max_essays)
+    judges, rejected_j = check_judges(sentences, generated.get('judges'), judge_limit(sentences))
     per_sentence = {}
 
     def check(item):
@@ -374,12 +606,12 @@ def verify(sentences, generated):
             per_sentence[value['sentence']] = per_sentence.get(value['sentence'], 0) + 1
         return value, reason
 
-    # 서술형과 합쳐 단원 하나의 문제 수 상한을 넘지 않는다
+    # 서술형·O/X와 합쳐 단원 하나의 문제 수 상한을 넘지 않는다
     quiz, rejected_q = _run(generated.get('quizzes'), check,
-                            lambda x, v: (x.get('sentence_no'), v['answer']), max_quiz - len(essays))
+                            lambda x, v: (x.get('sentence_no'), v['answer']), max(0, max_quiz - len(essays) - len(judges)))
     return {
-        'headlines': [], 'notes': notes, 'essays': essays, 'quiz': quiz,
-        'rejected': {'headlines': [], 'quiz': rejected_q, 'notes': rejected_n, 'essays': rejected_e},
+        'headlines': [], 'notes': notes, 'essays': essays, 'judges': judges, 'quiz': quiz,
+        'rejected': {'headlines': [], 'quiz': rejected_q, 'notes': rejected_n, 'essays': rejected_e, 'judges': rejected_j},
     }
 
 
@@ -393,11 +625,13 @@ def kiwi_course(sentences):
     """AI 없이 Kiwi만으로 만든다: 읽을거리는 원문 문장 그대로, 빈칸은 문장마다 대표 명사 하나."""
     body = [s for s in sentences if not is_heading(s)]
     max_headlines, max_quiz = limits(sentences)
+    english = meaning.is_english(' '.join(sentences))
     headlines = [{'id': i, 'headline': s, 'full': s, 'extra': []}
                  for i, s in enumerate(spread_pick(body or sentences, max_headlines))]
     quiz = []
     used = {}
-    for sentence in spread_pick(body, max_quiz):
+    # 영어는 Kiwi가 명사와 동사를 가르지 못해 "scrolled" 같은 동사가 정답이 된다. 비워 두면 앱이 영어 규칙으로 만든다
+    for sentence in ([] if english else spread_pick(body, max_quiz)):
         candidates = []
         for word, _, _ in nlp.noun_chunks(sentence):
             item, _reason = _quiz_from(sentence, word)
@@ -408,8 +642,8 @@ def kiwi_course(sentences):
             best = min(candidates, key=lambda c: used.get(c['answer'], 0))
             used[best['answer']] = used.get(best['answer'], 0) + 1
             quiz.append(best)
-    return {'headlines': headlines, 'notes': [], 'essays': [], 'quiz': quiz,
-            'rejected': {'headlines': [], 'quiz': [], 'notes': [], 'essays': []}}
+    return {'headlines': headlines, 'notes': [], 'essays': [], 'judges': [], 'quiz': quiz,
+            'rejected': {'headlines': [], 'quiz': [], 'notes': [], 'essays': [], 'judges': []}}
 
 
 def top_up(result, sentences):
@@ -422,7 +656,7 @@ def top_up(result, sentences):
     added = {'headlines': 0, 'quiz': 0}
     points = sum(len(block['points']) for block in result.get('notes', []))
     wanted = [('headlines', 0 if points >= MIN_POINTS else MIN_HEADLINES, lambda x: x['full']),
-              ('quiz', MIN_QUIZ - len(result.get('essays', [])), lambda x: x['sentence'])]
+              ('quiz', MIN_QUIZ - len(result.get('essays', [])) - len(result.get('judges', [])), lambda x: x['sentence'])]
     for key, minimum, source_of in wanted:
         items = list(result[key])
         covered = {source_of(x) for x in items}

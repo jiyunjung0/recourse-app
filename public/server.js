@@ -117,5 +117,26 @@
         }).finally(stopTicker);
     }
 
-    window.RecourseServer = { base: base, setBase: setBase, normalize: normalize, health: health, generate: generate };
+    /*
+     서술형 첨삭: 내 답과 채점 항목을 보내 항목별 판정을 받는다.
+     결과: { data } 성공 / { stop: 안내 } 입력을 고쳐야 함 / { reason } 첨삭을 받지 못함 (직접 표시해 채점하면 된다)
+    */
+    var GRADE_TIMEOUT = 60000;
+    function grade(payload) {
+        return request('/api/grade', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+        }, GRADE_TIMEOUT).then(function (r) {
+            return r.json().then(function (j) {
+                if (r.status === 200 && j.ok && Array.isArray(j.items)) return { data: j };
+                if (STOP[j.error]) return { stop: STOP[j.error], code: j.error };
+                if (j.error === 'quota') return { reason: '오늘 AI 첨삭 한도를 모두 썼습니다' };
+                if (j.error === 'no_ai') return { reason: '연결한 서버에 AI 모델이 없습니다' };
+                return { reason: 'AI가 첨삭하지 못했습니다' };
+            });
+        }).catch(function () {
+            return { reason: '서버의 응답을 받지 못했습니다' };
+        });
+    }
+
+    window.RecourseServer = { base: base, setBase: setBase, normalize: normalize, health: health, generate: generate, grade: grade };
 })();

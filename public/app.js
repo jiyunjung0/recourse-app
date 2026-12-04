@@ -277,11 +277,15 @@
 
     var ESSAY_NAME = { explain: '설명하기', compare: '비교하기', argument: '논증 정리하기', process: '순서 말하기' };
     function isEssay(q) { return q.kind === 'essay'; }
+    function isJudge(q) { return q.kind === 'judge'; }
 
-    // 서술형이 없으면 "빈칸 N문제", 있으면 "문제 N개(서술형 k)"
+    // 빈칸만 있으면 "빈칸 N문제", 다른 유형이 섞이면 "문제 N개(O/X j, 서술형 k)"
+    var CARD_NAME = { term: '뜻을 보고 용어 떠올리기', concept: '설명을 보고 개념 떠올리기', list: '제목 아래 항목 떠올리기' };
     function questionLabel(quiz) {
-        var essays = quiz.filter(isEssay).length;
-        return essays ? '문제 ' + quiz.length + '개(서술형 ' + essays + ')' : '빈칸 ' + quiz.length + '문제';
+        var essays = quiz.filter(isEssay).length, judges = quiz.filter(isJudge).length;
+        if (!quiz.some(function (q) { return q.kind; })) return '빈칸 ' + quiz.length + '문제';
+        var parts = [judges ? 'O/X ' + judges : '', essays ? '서술형 ' + essays : ''].filter(Boolean);
+        return '문제 ' + quiz.length + '개' + (parts.length ? '(' + parts.join(', ') + ')' : '');
     }
     function readingLabel(it) {
         return it.notes.length ? '복습 정리 ' + it.notes.length + '묶음' : '읽을거리 ' + it.headlines.length + '개';
@@ -1093,7 +1097,7 @@
     // 문장마다 빈칸 문제로 나오는 낱말
     function keywordsOf(quiz) {
         var map = Object.create(null);
-        quiz.forEach(function (q) { if (!isEssay(q)) (map[q.sentence] = map[q.sentence] || []).push(q.answer); });
+        quiz.forEach(function (q) { if (!isEssay(q) && !isJudge(q)) (map[q.sentence] = map[q.sentence] || []).push(q.answer); });
         return map;
     }
 
@@ -1159,29 +1163,49 @@
     }
 
     /*
-     복습 정리의 묶음 하나. 문장을 누르면 근거 원문이 보인다.
-     hits(다시 보기): 틀린 문제의 정리 문장을 표시하고 그 원문을 펼쳐 둔다.
+     복습 정리의 묶음 하나. 한 줄 결론, 틀(비교·흐름·단계·목록)에 맞춘 항목을 보여 주고, 항목을 누르면 근거 원문이 보인다.
+     hits(다시 보기): 틀린 문제의 정리 항목을 표시하고 그 원문을 펼쳐 둔다.
     */
+    var KIND_NAME = { compare: '비교', cause: '흐름', steps: '단계' };
+
+    function foldable(head, src, open) {
+        src.hidden = !open;
+        head.setAttribute('aria-expanded', String(!!open));
+        head.addEventListener('click', function () {
+            src.hidden = !src.hidden;
+            head.setAttribute('aria-expanded', String(!src.hidden));
+        });
+    }
+
     function noteCard(block, number, material, hits) {
+        var kind = KIND_NAME[block.kind] ? block.kind : 'list';
         var card = el('section', 'note-block');
-        card.appendChild(el('h2', 'note-title', block.title || '정리 ' + number));
-        var ul = el('ul', 'note-points');
+        var top = el('div', 'note-top');
+        top.appendChild(el('h2', 'note-title', block.title || '정리 ' + number));
+        if (kind !== 'list') top.appendChild(el('span', 'note-kind', KIND_NAME[kind]));
+        card.appendChild(top);
+        if (block.summary) {
+            var lead = button('note-summary', block.summary.text);
+            var leadSrc = sourceLines(block.summary.sources, material, wordsFor(block.summary));
+            foldable(lead, leadSrc, false);
+            card.appendChild(lead);
+            card.appendChild(leadSrc);
+        }
+        var ul = el(kind === 'steps' ? 'ol' : 'ul', 'note-points kind-' + kind);
         block.points.forEach(function (point, i) {
             var wrong = hits && hits[i];
             var li = el('li', wrong ? 'hit' : '');
             if (wrong) li.appendChild(el('span', 'note-tag', '틀린 부분'));
+            var row = el('div', 'note-row');
+            if (point.label) row.appendChild(el('span', 'note-label', point.label));
             var head = appendMarked(button('note-point'), point.text, wordsFor(point));
-            li.appendChild(head);
+            row.appendChild(head);
+            li.appendChild(row);
             var below = el('div', 'note-below');
             if (point.verbatim) below.appendChild(el('span', 'note-tag soft', '원문 그대로'));
             if (point.extra && point.extra.length) below.appendChild(el('span', 'read-extra', '원문에 없는 낱말: ' + point.extra.join(', ')));
             var src = sourceLines(wrong || point.sources, material, wordsFor(point));
-            src.hidden = !wrong;
-            head.setAttribute('aria-expanded', String(!!wrong));
-            head.addEventListener('click', function () {
-                src.hidden = !src.hidden;
-                head.setAttribute('aria-expanded', String(!src.hidden));
-            });
+            foldable(head, src, !!wrong);
             below.appendChild(src);
             li.appendChild(below);
             ul.appendChild(li);
@@ -1193,7 +1217,7 @@
     function screenRead() {
         var hasNotes = S.notes.length > 0;
         var body = screen(S.preview ? (hasNotes ? '복습 정리' : '읽을거리') : Course.roundName(S.item), hasNotes ? '복습 정리' : '핵심 읽을거리', 'read');
-        if (hasNotes) body.appendChild(el('p', 'read-hint', '문장을 누르면 근거 원문이 보입니다.' + (Object.keys(S.keywords).length ? ' 굵은 낱말은 빈칸 문제로 나옵니다.' : '')));
+        if (hasNotes) body.appendChild(el('p', 'read-hint', '항목을 누르면 근거 원문이 보입니다.' + (Object.keys(S.keywords).length ? ' 굵은 낱말은 빈칸 문제로 나옵니다.' : '')));
         else if (Object.keys(S.keywords).length) body.appendChild(el('p', 'read-hint', '굵게 표시한 낱말은 빈칸 문제로 나옵니다.'));
         S.notes.forEach(function (block, i) { body.appendChild(noteCard(block, i + 1, S.material)); });
         if (S.headlines.length) {
@@ -1225,16 +1249,55 @@
         var parts = text.split('____');
         var p = el('p', 'p-q');
         p.appendChild(document.createTextNode(parts[0]));
+        if (parts.length === 1) return p;      // 슬라이드 카드처럼 빈칸 없이 묻는 문제
         p.appendChild(el('span', 'p-blank', '        '));
         p.appendChild(document.createTextNode(parts.slice(1).join('____')));
         return p;
     }
 
     /*
+     "AI로 첨삭 받기": 내 답과 채점 항목을 서버의 AI로 보내 항목별로 확인받는다.
+     AI 서버에 연결되어 있고 답을 충분히 적었을 때만 보인다. 보내는 때는 이 버튼을 누를 때뿐이고, 답은 저장하지 않는다.
+    */
+    var GRADE_MIN = 8;
+    function aiGradeBar(input, getQuestion, onResult) {
+        var bar = el('div', 'e-ai-bar');
+        var status = el('p', 'e-ai-status');
+        status.setAttribute('role', 'status');
+        var go = button('btn ghost small', 'AI로 첨삭 받기');
+        function show() {
+            bar.hidden = !(serverState && serverState.backend === 'ai');
+            go.disabled = input.value.trim().length < GRADE_MIN;
+        }
+        input.addEventListener('input', show);
+        go.addEventListener('click', function () {
+            var code = ($('aCode').value || '').trim();
+            if (serverState && serverState.needsCode && !code) {
+                status.textContent = '서버를 쓰려면 접근 코드가 필요합니다. 새 과목 화면의 접근 코드 칸에 입력해 주세요.';
+                return;
+            }
+            var q = getQuestion();
+            go.disabled = true;
+            status.textContent = '첨삭하는 중입니다.';
+            RecourseServer.grade({ code: code, question: q.text, items: q.items.map(function (i) { return i.text; }), answer: input.value })
+                .then(function (res) {
+                    if (res.data) { status.textContent = ''; onResult(res.data); }
+                    else status.textContent = (res.stop || res.reason) + '. 직접 표시해서 채점할 수 있습니다.';
+                    show();
+                });
+        });
+        bar.appendChild(go);
+        bar.appendChild(el('p', 'e-ai-note', '누르면 내 답이 AI 서비스로 전송됩니다. 저장하지 않습니다.'));
+        bar.appendChild(status);
+        show();
+        return bar;
+    }
+
+    /*
      서술형 문제: 답을 적거나 말해 본 뒤 채점 기준을 열고, 내 답에 들어 있는 항목에 표시한다.
      적은 답은 저장하지 않는다.
     */
-    function essayBox(q, material, onChange) {
+    function essayBox(q, material, onChange, onGrade) {
         var card = el('div', 'p-card e-card');
         card.appendChild(el('p', 'e-type', ESSAY_NAME[q.type] || ESSAY_NAME.explain));
         card.appendChild(el('p', 'e-q', q.text));
@@ -1243,12 +1306,18 @@
         input.placeholder = '답을 적거나, 소리 내어 말해 본 뒤 채점 기준을 봅니다';
         input.setAttribute('aria-label', '내 답');
         card.appendChild(input);
+        card.appendChild(aiGradeBar(input, function () { return q; }, function (data) { applyGrade(data); }));
         var check = el('div', 'e-check');
         check.hidden = true;
         check.appendChild(el('p', 'e-guide', '내 답에 들어 있는 내용에만 표시합니다.'));
+        var top = el('div', 'e-ai-top');
+        top.hidden = true;
+        check.appendChild(top);
         var ul = el('ul', 'check-list');
+        var rows = [];
         var boxes = q.items.map(function (item) {
             var li = el('li');
+            rows.push(li);
             var label = el('label');
             var box = el('input');
             box.type = 'checkbox';
@@ -1270,6 +1339,39 @@
         });
         check.appendChild(ul);
         card.appendChild(check);
+
+        // AI 첨삭 결과를 채점 기준 위에 올린다. 표시는 직접 바꿀 수 있다
+        function applyGrade(data) {
+            check.hidden = false;
+            top.innerHTML = '';
+            top.hidden = false;
+            top.appendChild(el('p', 'e-guide', 'AI 첨삭: 인정한 항목은 내 답에서 그대로 따온 구절이 있는 것만 표시했습니다. 표시는 직접 바꿀 수 있습니다.'));
+            if (data.tip) top.appendChild(el('p', 'e-tip', '고치면 좋은 점 · ' + data.tip));
+            if (data.order && data.order.length === q.items.length) {
+                top.appendChild(el('p', 'e-guide', '이 순서로 쓰면 따라가기 쉽습니다'));
+                var ol = el('ol', 'e-order');
+                data.order.forEach(function (n) { ol.appendChild(el('li', '', q.items[n - 1].text)); });
+                top.appendChild(ol);
+            }
+            data.items.forEach(function (r, i) {
+                if (!rows[i]) return;
+                var old = rows[i].querySelector('.e-ai');
+                if (old) old.remove();
+                boxes[i].checked = r.status === 'covered';
+                var quote = r.quote ? ' 내 답: “' + r.quote + '”' : '';
+                var text = {
+                    covered: '내 답에 있습니다.' + quote,
+                    partial: '일부만 있습니다.' + quote,
+                    contradict: '기준과 반대로 쓴 것 같습니다.' + quote,
+                    unverified: 'AI가 인정했지만 인용한 구절을 내 답에서 찾지 못해 인정하지 않았습니다.',
+                    missing: '내 답에서 찾지 못했습니다.'
+                }[r.status] || '';
+                var line = el('p', 'e-ai ' + (r.status === 'covered' ? 'ok' : 'no'), text + (r.note ? ' · ' + r.note : ''));
+                rows[i].insertBefore(line, rows[i].querySelector('.text-btn'));
+            });
+            onChange();
+            if (onGrade) onGrade();
+        }
         return {
             node: card,
             reveal: function () { check.hidden = false; },
@@ -1285,7 +1387,7 @@
             answerQuestion(box.checked() === box.total);
         });
         function label() { done.textContent = '채점 완료 · ' + box.checked() + ' / ' + box.total; }
-        var box = essayBox(q, S.material, label);
+        var box = essayBox(q, S.material, label, function () { reveal.hidden = true; done.hidden = false; label(); });
         body.appendChild(box.node);
         done.hidden = true;
         label();
@@ -1293,6 +1395,41 @@
         questionExtras(body);
         foot(reveal);
         foot(done);
+    }
+
+    /*
+     O/X 판단 문제: 진술이 원문과 맞는지 고르면 바로 채점하고, 맞는 내용(원문 문장)을 보여 준다.
+     onPick(맞혔는가)는 고른 뒤 한 번 불린다.
+    */
+    function judgeBox(q, material, onPick) {
+        var card = el('div', 'p-card j-card');
+        card.appendChild(el('p', 'e-type', 'O/X 판단'));
+        card.appendChild(el('p', 'p-q', q.text));
+        var choices = el('div', 'j-choices');
+        var result = el('div', 'j-result');
+        result.hidden = true;
+        var buttons = [true, false].map(function (value) {
+            var b = button('btn ghost j-btn', value ? '맞는 설명 (O)' : '틀린 설명 (X)', function () {
+                buttons.forEach(function (x) { x.disabled = true; });
+                var right = value === q.truth;
+                b.classList.add(right ? 'j-right' : 'j-miss');
+                result.appendChild(el('p', 'j-verdict ' + (right ? 'ok' : 'no'), (right ? '맞혔습니다. ' : '틀렸습니다. ') + '이 설명은 ' + (q.truth ? '원문과 맞습니다.' : '원문과 다릅니다.')));
+                result.appendChild(sourceLines([q.sentence], material, []));
+                result.hidden = false;
+                onPick(right);
+            });
+            choices.appendChild(b);
+            return b;
+        });
+        card.appendChild(choices);
+        card.appendChild(result);
+        return card;
+    }
+
+    function screenJudge(q, body) {
+        var right = false;
+        body.appendChild(judgeBox(q, S.material, function (ok) { right = ok; foot(button('btn block', '다음', function () { answerQuestion(right); })); }));
+        questionExtras(body);
     }
 
     // 다시 풀기는 그만둘 수 있고, 첫 회차의 첫 문제에서는 원하면 먼저 훑어볼 수 있다
@@ -1306,7 +1443,9 @@
         var body = screen(Course.roundName(S.item), S.retry ? '틀린 문제 다시 풀기' : '떠올려서 답하기', S.retry ? 'retry' : 'quiz');
         body.appendChild(el('p', 'p-count', S.retry ? '남은 문제 ' + (S.queue.length - S.index) + '개' : (S.index + 1) + ' / ' + S.queue.length));
         if (isEssay(q)) return screenEssay(q, body);
+        if (isJudge(q)) return screenJudge(q, body);
         var card = el('div', 'p-card');
+        if (CARD_NAME[q.kind]) card.appendChild(el('p', 'e-type', CARD_NAME[q.kind] + (q.page ? ' · ' + q.page + '쪽' : '')));
         card.appendChild(questionNode(q.text));
         var answer = el('div', 'p-answer');
         answer.hidden = true;
@@ -1683,9 +1822,10 @@
         if (state.backend !== 'ai') return '연결한 서버에 AI 모델이 없어 형태소 분석으로 만듭니다.';
         return '입력한 내용은 AI 서비스로 전송되어 복습 정리와 문제를 만드는 데 쓰입니다.';
     }
-    var serverReady;
+    var serverReady, serverState = null;
 
     function drawServer(state) {
+        serverState = state;
         $('aiBox').hidden = !state;
         $('aCodeField').hidden = !(state && state.needsCode);
         $('aiNote').textContent = state ? aiNote(state) : '';
@@ -1773,6 +1913,34 @@
         return one(0);
     }
 
+    /*
+     영어 품사 판별기(오픈소스 compromise, MIT)를 한 번만 불러온다. 실패해도 앱은 예전 규칙으로 동작한다.
+    */
+    var taggerLoading = null;
+    function loadTagger() {
+        if (Slides.hasTagger()) return Promise.resolve();
+        if (!taggerLoading) {
+            taggerLoading = import('./vendor/compromise-two.mjs')
+                .then(function (m) { Slides.useTagger(m.default); })
+                .catch(function () { taggerLoading = null; });
+        }
+        return taggerLoading;
+    }
+
+    /*
+     AI 없이 만든 영어 줄글 코스의 빈칸은 만들 때 한 번 정해서 저장한다.
+     (품사 판별기가 불러와졌는지에 따라 보여 줄 때마다 문제가 바뀌면 기억 기록이 어긋난다.)
+     슬라이드 자료는 Slides.cards가 항상 같은 결과를 내므로 저장하지 않는다.
+    */
+    function freezeEnglishQuiz(entry) {
+        var g = entry.generated;
+        if (g && ((g.quiz && g.quiz.length) || (g.essays && g.essays.length) || (g.judges && g.judges.length))) return;
+        if (!Slides.isEnglish(entry.material) || Slides.isSlides(entry.material)) return;
+        var quiz = Slides.englishQuiz(Headlines.sentences(entry.material), Slides.MAX_CARDS);
+        if (!quiz.length) return;
+        entry.generated = Object.assign({ headlines: [], notes: [], essays: [] }, g || {}, { quiz: quiz });
+    }
+
     // 서버(또는 규칙 방식)의 결과를 저장 항목에 옮긴다. AI 없이 만들었으면 이유를 돌려준다
     function applyResult(entry, res) {
         if (!res.data) return res.reason || '';
@@ -1781,15 +1949,16 @@
         entry.model = d.model;
         entry.ms = d.ms;
         var notes = d.notes || [], essays = d.essays || [];
-        entry.generated = { headlines: d.headlines, quiz: d.quiz, notes: notes, essays: essays };
-        var rejected = [].concat(d.rejected.headlines || [], d.rejected.quiz || [], d.rejected.notes || [], d.rejected.essays || []);
+        var judges = d.judges || [];
+        entry.generated = { headlines: d.headlines, quiz: d.quiz, notes: notes, essays: essays, judges: judges };
+        var rejected = [].concat(d.rejected.headlines || [], d.rejected.quiz || [], d.rejected.notes || [], d.rejected.essays || [], d.rejected.judges || []);
         entry.rejected = rejected.length;
         entry.rejectedWhy = countReasons(rejected);
         var filled = d.topped_up || { headlines: 0, quiz: 0 };
         var added = [filled.headlines ? '원문 문장 ' + filled.headlines + '개' : '', filled.quiz ? '빈칸 ' + filled.quiz + '개' : ''].filter(Boolean);
         if (added.length) entry.note = '모자란 부분은 Kiwi로 보충 (' + added.join(', ') + ')';
         if (!d.headlines.length && !notes.length) entry.note = '읽을거리는 규칙 방식';
-        if (!d.quiz.length && !essays.length) entry.note = '빈칸 퀴즈는 규칙 방식';
+        if (!d.quiz.length && !essays.length && !judges.length) entry.note = '빈칸 퀴즈는 규칙 방식';
         return d.fallback ? (FALLBACK_REASON[d.fallback] || 'AI 생성에 실패했습니다') : '';
     }
 
@@ -1828,6 +1997,8 @@
         say('서버를 확인하는 중입니다.');
         window.scrollTo(0, 0);
 
+        // 영어 자료는 품사 판별기(compromise)를 미리 불러 둔다. 서버 응답을 기다리는 동안 끝난다
+        if (Slides.isEnglish(text)) loadTagger();
         // 처음에 연결하지 못했으면 한 번 더 확인한다 (서버를 나중에 켠 경우)
         serverReady.then(function (state) { return state || connect(); }).then(function (state) {
             var code = $('aCode').value.trim();
@@ -1856,6 +2027,7 @@
                 entry.unit = (parts.length > 1 ? baseName + ' ' + (i + 1) + '/' + parts.length : baseName).slice(0, 40);
                 var reason = applyResult(entry, done.results[i]);
                 if (reason) reasons.push(reason);
+                freezeEnglishQuiz(entry);
                 save(entry);
                 return entry;
             });
@@ -1937,7 +2109,7 @@
         var peek = el('ul', 'peek');
         // 빈칸 2개와, 있으면 서술형 1개를 미리 보여 준다
         var essays = it.quiz.filter(isEssay);
-        it.quiz.filter(function (q) { return !isEssay(q); }).slice(0, essays.length ? 2 : 3).concat(essays.slice(0, 1)).forEach(function (q) {
+        it.quiz.filter(function (q) { return !isEssay(q) && !isJudge(q); }).slice(0, essays.length ? 2 : 3).concat(essays.slice(0, 1)).forEach(function (q) {
             var li = el('li');
             li.appendChild(isEssay(q) ? el('p', 'p-q', '[' + (ESSAY_NAME[q.type] || ESSAY_NAME.explain) + '] ' + q.text) : questionNode(q.text));
             peek.appendChild(li);
@@ -2175,16 +2347,25 @@
         var q = P.queue[P.idx];
         $('pBar').style.width = (P.idx / P.total * 100) + '%';
         $('pCount').textContent = (P.idx + 1) + ' / ' + P.total + (P.round > 1 ? ' · 다시 풀기' : '');
-        var essay = isEssay(q);
-        $('pCard').hidden = essay;
+        var essay = isEssay(q), judged = isJudge(q);
+        $('pCard').hidden = essay || judged;
         $('pEssay').innerHTML = '';
         $('pReveal').textContent = essay ? '채점 기준 보기' : '정답 보기';
-        $('pWrong').hidden = essay;
+        $('pWrong').hidden = essay || judged;
         $('pRight').textContent = '기억났습니다';
         P.essay = null;
-        if (essay) {
+        P.judged = null;
+        if (judged) {
+            var owner0 = findEntry(q.token);
+            $('pEssay').appendChild(judgeBox(q, owner0 ? owner0.material : '', function (ok) {
+                P.judged = ok;
+                $('pRight').textContent = '다음';
+                $('pReveal').hidden = true;
+                $('pJudge').hidden = false;
+            }));
+        } else if (essay) {
             var owner = findEntry(q.token);
-            P.essay = essayBox(q, owner ? owner.material : '', labelEssay);
+            P.essay = essayBox(q, owner ? owner.material : '', labelEssay, function () { $('pReveal').hidden = true; $('pJudge').hidden = false; labelEssay(); });
             $('pEssay').appendChild(P.essay.node);
             labelEssay();
         } else {
@@ -2193,7 +2374,7 @@
             Array.prototype.slice.call(questionNode(q.text).childNodes).forEach(function (n) { box.appendChild(n); });
         }
         $('pAnswer').hidden = true;
-        $('pReveal').hidden = false;
+        $('pReveal').hidden = judged;
         $('pJudge').hidden = true;
     }
     function labelEssay() {
@@ -2247,7 +2428,7 @@
         $('pJudge').hidden = false;
     });
     // 서술형은 항목을 모두 표시했을 때만 기억한 것으로 센다
-    $('pRight').addEventListener('click', function () { judge(P.essay ? P.essay.checked() === P.essay.total : true); });
+    $('pRight').addEventListener('click', function () { judge(P.judged != null ? P.judged : P.essay ? P.essay.checked() === P.essay.total : true); });
     $('pWrong').addEventListener('click', function () { judge(false); });
     $('pStart').addEventListener('click', function () {
         P.scope = pScope(); P.round = 1;

@@ -8,7 +8,7 @@ import time
 from collections import Counter
 
 from . import verify
-from .app import run_model as ask_model
+from .app import fill_gaps, run_model as ask_model
 
 # 비교용 예시 자료 (직접 쓴 짧은 글). 본인 강의 노트로 바꿔 넣어도 된다. (과목, 유형, 내용)
 MATERIALS = [
@@ -37,6 +37,24 @@ Affordance refers to an attribute of an object that allows people to know how to
 Feedback means sending back information about what action has been done and what has been accomplished.
 Prototypes can be low-fidelity, such as paper sketches, or high-fidelity, such as working software.
 Low-fidelity prototypes are cheap and quick to produce, so designers can explore many ideas early."""),
+    ('Cognitive Psychology (slides)', 'concept', """[1쪽]
+Memory systems
+Sensory memory
+- holds raw input for less than a second
+Working memory
+- holds a few items at a time, usually about four
+- information fades within seconds unless it is rehearsed
+[2쪽]
+Forgetting
+Decay
+- memory traces weaken as time passes without use
+Interference
+- similar memories compete, so new learning can disrupt old learning
+[3쪽]
+Retrieval practice
+- Testing yourself strengthens long-term memory more than rereading does
+- Spacing study sessions apart improves retention compared with massing them
+- The benefit shows up mainly on delayed tests"""),
     ('논리학', 'argument', """어떤 추론이 타당하다는 것은 전제가 모두 참일 때 결론이 거짓일 수 없다는 뜻이다.
 건전한 추론은 타당하면서 전제가 모두 실제로 참인 추론이다.
 따라서 타당한 추론이라도 전제 가운데 하나가 거짓이면 건전하지 않다.
@@ -60,14 +78,23 @@ def run_model(backend, materials=MATERIALS):
         sentences = verify.split_sentences(text)
         started = time.monotonic()
         result, reason, attempts = ask_model(backend, sentences, material_type, subject)
+        result = result or {'notes': [], 'essays': [], 'quiz': [], 'judges': [], 'rejected': {}}
         seconds = round(time.monotonic() - started, 1)
-        result = result or {'notes': [], 'essays': [], 'quiz': [], 'rejected': {}}
+        before = verify.coverage(result, sentences)
+        if result['notes'] or result['quiz']:
+            result, gap_added, gap_regions = fill_gaps(backend, result, sentences, material_type, subject)
+        else:
+            gap_added = gap_regions = 0
         why = Counter(reason_ for found in result['rejected'].values() for reason_ in found)
         asked = {q['sentence'] for q in result['quiz']}
         notes, _items = verify.written_points(result)
+        note_total, note_copied = verify.copy_stats(result)
+        done_s, all_s, done_p, all_p = verify.coverage(result, sentences)
         summary.append({
             'model': backend.name, 'subject': subject, 'seconds': seconds, 'attempts': attempts,
-            'notes': notes, 'essays': len(result['essays']), 'quiz': len(result['quiz']),
+            'notes': notes, 'copied': f'{note_copied}/{note_total}', 'essays': len(result['essays']), 'quiz': len(result['quiz']), 'judges': len(result.get('judges', [])),
+            'sentences_covered': f'{done_s}/{all_s}', 'pages_covered': f'{done_p}/{all_p}' if all_p else '-',
+            'pages_before_refill': f'{before[2]}/{before[3]}' if before[3] else '-', 'refilled': f'{gap_added} items from {gap_regions} pages',
             'rejected': sum(why.values()), 'sentences_asked': f'{len(asked)}/{len(sentences)}',
             'why_rejected': ', '.join(f'{k} {v}' for k, v in why.most_common()), 'error': reason,
         })
@@ -77,15 +104,21 @@ def run_model(backend, materials=MATERIALS):
                          'answer': answer, 'source': source, '판정': ''})
 
         for block in result['notes']:
+            head = f"[{block['title']}·{block.get('kind', 'list')}]"
+            if block.get('summary'):
+                row('정리(결론)', f"{head} 결론: {block['summary']['text']}", '', ' / '.join(block['summary']['sources']))
             for point in block['points']:
-                row('정리(원문으로 바뀜)' if point.get('verbatim') else '정리',
-                    f"[{block['title']}] {point['text']}", '', ' / '.join(point['sources']))
+                mark = '정리(원문으로 바뀜)' if point.get('verbatim') else '정리(원문과 거의 같음)' if point.get('copy') else '정리'
+                label = f"{point['label']}: " if point.get('label') else ''
+                row(mark, f"{head} {label}{point['text']}", '', ' / '.join(point['sources']))
         for essay in result['essays']:
             row('서술형', essay['question'],
                 '\n'.join(('(원문) ' if i.get('verbatim') else '') + i['text'] for i in essay['items']),
                 ' / '.join(dict.fromkeys(s for i in essay['items'] for s in i['sources'])))
         for q in result['quiz']:
             row('빈칸 문제', q['text'], q['answer'], q['sentence'])
+        for j in result.get('judges', []):
+            row('O/X 문제', j['text'], 'O' if j['truth'] else 'X', j['sentence'])
     return summary, rows
 
 

@@ -8,7 +8,7 @@
 */
 (function () {
     var MARK = /^\[(\d{1,4})쪽\]$/;      // PDF에서 불러온 글의 쪽 구분 (pdf-import.js)
-    var BULLET = /^(?:[•·▪▫■□●○◦◆◇▶▷►✓✔※]|[-–—*](?=\s)|\d{1,2}[.)](?=\s)|[①-⑳])\s*/;
+    var BULLET = /^(?:[•·▪▫■□●○◦◆◇▶▷►✓✔※➢➔➤➜‒]|[-–—−*](?=\s)|\d{1,2}[.)](?=\s)|[①-⑳])\s*/;
     var SOURCE_LINE = /^(?:source\b|figure\s*\d|table\s*\d|출처|자료\s*[:：])|https?:\/\/|\bwww\.\s*[a-z]/i;
     var PAGE_NUMBER = /^[-–—\s]*(?:p\.?\s*)?\d{1,4}(?:\s*[\/|]\s*\d{1,4})?[-–—\s]*$/i;
     var DEFINITION = /^([A-Za-z가-힣][A-Za-z가-힣0-9()\-\/’' ]{0,48}?)\s*(?:[:：]|\s[-–—]\s)\s*(.{8,})$/;
@@ -17,6 +17,9 @@
     var ENDS_LIKE_SENTENCE = /(?:\b(?:is|are|was|were|be|include|includes|means)|다)$/i;
     // 시험 개념이 아니라 진행용인 제목
     var SKIP_TITLE = /\?$|^(?:why|how|what|which|when|where|who)\b|^(?:summary|contents|outline|agenda|references?|overview|q\s*&\s*a|thank|목차|정리|요약|참고\s*문헌|학습\s*목표|감사)/i;
+
+    // 어느 개념의 이름이 아니라 진행용·반복용인 제목 (정답으로 내면 "Activity"가 정답인 문제가 된다)
+    var GENERIC_TITLE = /^(?:activity|activities|exercise|exercises|discussion|pros and cons|advantages and disadvantages|research and design considerations|design implications|key points?|case study|examples?|dilemma|questions?|quiz|assignment|homework|demo|video)$/i;
 
     var MAX_CARDS = 20;
 
@@ -62,6 +65,8 @@
             var lines = block.lines.filter(function (l, i) {
                 // 쪽 번호는 쪽의 끝(마지막 두 줄)에 있는 숫자만 지운다. 본문 속의 숫자 줄은 둔다
                 if (PAGE_NUMBER.test(l) && i >= block.lines.length - 2) return false;
+                // 슬라이드 번호가 제목 바로 아래처럼 쪽 가운데에 읽히기도 한다. 쪽 번호와 같은 숫자 줄은 항목이 아니다
+                if (block.page && /^\d{1,4}$/.test(l) && Number(l) === block.page) return false;
                 return !SOURCE_LINE.test(l);
             });
             if (!lines.length) return;
@@ -100,11 +105,23 @@
         return out;
     }
 
+    // 품사 판별기가 있을 때만: 첫 낱말이 동사인 여러 낱말 구는 용어가 아니다
+    function startsWithVerb(phrase) {
+        if (!tagger || phrase.split(/\s+/).length < 2) return false;
+        try {
+            // "Provides", "Allows"처럼 -s로 끝나는 동사만 본다. "Drop down", "Pop-up"은 동사처럼 읽혀도 용어다
+            if (!/^[A-Za-z]+[^s]s$/i.test(phrase.split(/\s+/)[0])) return false;
+            var first = tagger(phrase).terms().first();
+            return first.has('#Verb') && !first.has('#Noun') && !first.has('#Adjective');
+        } catch (e) { return false; }
+    }
+
     function termOf(item) {
         var m = item.match(DEFINITION);
         if (!m) return null;
         var term = m[1].trim(), meaning = m[2].trim();
         if (NOT_TERM.test(term) || ENDS_LIKE_SENTENCE.test(term) || term.split(/\s+/).length > 6) return null;
+        if (startsWithVerb(term)) return null;       // "Provides different viewpoints: ..." 는 용어가 아니라 서술이다
         if (/^["“'‘]/.test(meaning) || /\?$/.test(meaning)) return null;   // 인용구와 질문은 뜻이 아니다
         return { term: term, meaning: meaning };
     }
@@ -117,7 +134,11 @@
     // 슬라이드에서 만들 수 있는 문제 전부 (자료 순서)
     function allCards(text) {
         var cards = [];
-        parse(text).forEach(function (slide, order) {
+        var slidesAll = parse(text);
+        // 같은 제목이 자료 안에서 되풀이되면(각 장의 "Research and design considerations" 등) 정답이 하나로 정해지지 않는다
+        var titleCount = {};
+        slidesAll.forEach(function (sl) { if (sl.title) { var k = conceptName(sl.title).toLowerCase(); titleCount[k] = (titleCount[k] || 0) + 1; } });
+        slidesAll.forEach(function (slide, order) {
             var sentence = bodyOf(slide);
             function add(kind, prompt, answer) {
                 cards.push({ kind: kind, text: prompt, answer: answer, sentence: sentence, title: slide.title, page: slide.page, order: order });
@@ -128,6 +149,8 @@
                 if (found) { add('term', mask(found.meaning, found.term), found.term); defined++; }
             });
             if (defined || !slide.title || SKIP_TITLE.test(slide.title)) return;
+            var key = conceptName(slide.title).toLowerCase();
+            if (GENERIC_TITLE.test(key) || titleCount[key] > 1) return;
             var items = slide.items.filter(function (i) { return !/\?$/.test(i); });
             var short = items.filter(function (i) { return i.length <= 60; });
             if (short.length >= 3 && short.length >= items.length * 0.7) {
@@ -170,6 +193,29 @@
     var STOP_SET = {};
     ENGLISH_STOP.forEach(function (w) { STOP_SET[w] = true; });
 
+    /*
+     영어 품사 판별(오픈소스 compromise, MIT, public/vendor). 있으면 정답을 명사로만 고른다.
+     없으면 낱말 끝(-ing, -ed, -ly)으로 동사·꾸밈말을 거르는 예전 방식을 쓴다.
+    */
+    var tagger = null;
+    function useTagger(nlp) { tagger = typeof nlp === 'function' ? nlp : null; }
+    function hasTagger() { return !!tagger; }
+
+    // 문장에서 명사로 쓰인 낱말(소문자). 같은 낱말이 동사로도 판별되면 뺀다
+    function nounsOf(sentence) {
+        if (!tagger) return null;
+        var found = {};
+        try {
+            var doc = tagger(sentence);
+            doc.match('#Verb').terms().out('array').forEach(function (w) { found[w.toLowerCase().replace(/[^a-z\-]/g, '')] = 'verb'; });
+            doc.match('#Noun').terms().out('array').forEach(function (w) {
+                var k = w.toLowerCase().replace(/[^a-z\-]/g, '');
+                if (found[k] !== 'verb') found[k] = 'noun';
+            });
+        } catch (e) { return null; }
+        return found;
+    }
+
     function englishQuiz(sentences, limit) {
         var seen = {};
         function wordsOf(s) { return s.match(/[A-Za-z][A-Za-z\-]{3,}/g) || []; }
@@ -181,9 +227,11 @@
             var sentence = usable[usable.length > count ? Math.floor(part * usable.length / count) : part];
             if (!sentence) break;
             var best = '', bestScore = 0;
+            var nouns = nounsOf(sentence);
             wordsOf(sentence).forEach(function (word, i) {
                 var key = word.toLowerCase();
-                if (STOP_SET[key] || /(?:ing|ed|ly)$/.test(key)) return;
+                if (STOP_SET[key]) return;
+                if (nouns ? nouns[key] !== 'noun' : /(?:ing|ed|ly)$/.test(key)) return;
                 if (sentence.split(word).length !== 2) return;        // 두 번 나오면 정답이 보인다
                 var score = word.length + Math.min(seen[key] - 1, 4) * 2 + (i > 0 && /^[A-Z]/.test(word) ? 3 : 0);
                 if (score > bestScore) { bestScore = score; best = word; }
@@ -198,6 +246,6 @@
 
     globalThis.Slides = {
         isEnglish: isEnglish, isSlides: isSlides, parse: parse, allCards: allCards, cards: cards,
-        readings: readings, englishQuiz: englishQuiz, MARK: MARK, MAX_CARDS: MAX_CARDS
+        readings: readings, englishQuiz: englishQuiz, useTagger: useTagger, hasTagger: hasTagger, MARK: MARK, MAX_CARDS: MAX_CARDS
     };
 })();

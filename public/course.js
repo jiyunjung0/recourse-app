@@ -223,10 +223,16 @@
      target 글자 안팎의 묶음으로 나눈다. 어느 묶음도 max(서버가 한 번에 받는 글자 수)를 넘지 않고, 글자를 버리지 않는다.
      끝에 아주 짧은 조각이 남으면 앞 묶음에 붙인다.
     */
-    var PART_TARGET = 8000, PART_MAX = 12000;
+    var PART_TARGET = 4500, PART_MAX = 12000;
     function splitParts(text, target, max) {
         target = target || PART_TARGET;
         max = max || PART_MAX;
+        // 묶음 수를 먼저 정하고 크기를 고르게 나눈다. 단원마다 분량이 비슷해야 문제 수와 복습 일정이 한쪽으로 쏠리지 않는다
+        // (예: 36쪽을 8,000자 + 1,600자로 나누면 앞 단원은 32쪽을 문제 20개로, 뒤 단원은 4쪽을 문제 20개로 다룬다)
+        var total = String(text || '').replace(/^\s+|\s+$/g, '').length;
+        var count = Math.max(1, Math.round(total / target), Math.ceil(total / max));
+        var even = Math.ceil(total / count * 1.08);
+        target = count > 1 ? Math.min(max, even) : max;
         // PDF에서 불러온 글은 쪽 구분이 있다. 쪽 하나는 한 덩어리로 두고, 너무 긴 쪽만 줄 단위로 푼다
         var units = [];
         String(text || '').split(/\n(?=\[\d{1,4}쪽\]\n)/).forEach(function (block) {
@@ -246,14 +252,15 @@
             }
             lines.push(line);
         });
-        var parts = [], current = '';
+        // 줄(쪽)의 가운데 위치로 어느 묶음에 들어갈지 정한다. 앞에서부터 채우면 마지막에 짧은 조각이 남는다
+        var parts = [], size = total / count, before = 0;
         lines.forEach(function (line) {
-            if (current && current.length + 1 + line.length > target) {
-                parts.push(current);
-                current = line;
-            } else current = current ? current + '\n' + line : line;
+            var at = Math.min(count - 1, Math.floor((before + line.length / 2) / size));
+            while (parts.length <= at) parts.push('');
+            parts[at] += (parts[at] ? '\n' : '') + line;
+            before += line.length + 1;
         });
-        if (current) parts.push(current);
+        parts = parts.filter(Boolean);
         if (parts.length > 1) {
             var last = parts[parts.length - 1], prev = parts[parts.length - 2];
             if (last.length < target * 0.4 && prev.length + 1 + last.length <= max) parts.splice(parts.length - 2, 2, prev + '\n' + last);
@@ -267,6 +274,7 @@
     function questionKey(q) {
         // 서술형은 정답 낱말이 없어 질문으로 구분한다
         if (q.kind === 'essay') return 'essay|' + String(q.text).slice(0, 150);
+        if (q.kind === 'judge') return 'judge|' + String(q.text).slice(0, 150);
         return q.answer + '|' + String(q.sentence).slice(0, 80);
     }
 
@@ -363,7 +371,7 @@
                 var points = notes[b].points;
                 for (var p = 0; p < points.length; p++) {
                     if (points[p].sources.indexOf(q.sentence) < 0) continue;
-                    var block = found[b] || (found[b] = { title: notes[b].title, points: points, hits: {} });
+                    var block = found[b] || (found[b] = { title: notes[b].title, kind: notes[b].kind, summary: notes[b].summary, points: points, hits: {} });
                     var list = block.hits[p] || (block.hits[p] = []);
                     if (list.indexOf(q.sentence) < 0) list.push(q.sentence);
                     return;

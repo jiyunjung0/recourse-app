@@ -78,20 +78,26 @@ def overview(summary):
     """모델별 합계: 성공한 자료 수, 평균 시간, 통과한 정리 문장·서술형·빈칸, 원문 확인에서 거른 수"""
     table = {}
     for line in summary:
-        item = table.setdefault(line['model'], {'ok': 0, 'total': 0, 'seconds': 0.0, 'notes': 0, 'essays': 0, 'quiz': 0,
-                                                'rejected': 0, 'errors': set()})
+        item = table.setdefault(line['model'], {'ok': 0, 'total': 0, 'seconds': 0.0, 'notes': 0, 'essays': 0, 'quiz': 0, 'judges': 0,
+                                                'rejected': 0, 'copied': 0, 'points': 0, 'cov': 0, 'cov_of': 0, 'errors': set()})
         item['total'] += 1
-        for key in ('seconds', 'notes', 'essays', 'quiz', 'rejected'):
+        done, of = line['copied'].split('/')
+        item['copied'] += int(done)
+        item['points'] += int(of)
+        got, total = line['sentences_covered'].split('/')
+        item['cov'] += int(got)
+        item['cov_of'] += int(total)
+        for key in ('seconds', 'notes', 'essays', 'quiz', 'judges', 'rejected'):
             item[key] += line[key]
         if line['error']:
             item['errors'].add(line['error'])
         else:
             item['ok'] += 1
-    rows = ['| 모델 | 성공한 자료 | 평균 초 | 통과한 정리 문장 | 서술형 | 빈칸 | 원문 확인에서 거른 수 | 실패 이유 |',
-            '|---|---|---|---|---|---|---|---|']
+    rows = ['| 모델 | 성공한 자료 | 평균 초 | 통과한 정리 문장 | 그중 원문과 같은 것 | 서술형 | 빈칸 | O/X | 다룬 원문 문장 | 원문 확인에서 거른 수 | 실패 이유 |',
+            '|---|---|---|---|---|---|---|---|---|---|---|']
     for model, item in table.items():
         rows.append(f"| {model} | {item['ok']}/{item['total']} | {item['seconds'] / item['total']:.1f} | {item['notes']} | "
-                    f"{item['essays']} | {item['quiz']} | {item['rejected']} | {', '.join(sorted(item['errors'])) or '-'} |")
+                    f"{item['copied']}/{item['points']} | {item['essays']} | {item['quiz']} | {item['judges']} | {item['cov']}/{item['cov_of']} | {item['rejected']} | {', '.join(sorted(item['errors'])) or '-'} |")
     return '\n'.join(rows)
 
 
@@ -110,8 +116,10 @@ def preview(rows):
             kind = group
             out.append(f'\n**{group}**\n')
         if group == '정리':
-            mark = ' _(원문으로 바뀜)_' if '원문' in row['kind'] else ''
+            mark = f" _({row['kind'].split('(')[1].rstrip(')')})_" if '(' in row['kind'] and '결론' not in row['kind'] else ''
             out.append(f"- {row['text']}{mark}")
+        elif group == 'O/X 문제':
+            out.append(f"- {row['text']}  → **{row['answer']}**")
         elif group == '서술형':
             out.append(f"- {row['text']}")
             out += [f'  - [ ] {item}' for item in row['answer'].split('\n')]
@@ -138,7 +146,7 @@ def run(backends, out=OUT, materials=compare.MATERIALS, pause=PAUSE):
                 break
             # 자료마다 바로 보여 준다. 다 끝날 때까지 조용하면 멈춘 것처럼 보인다
             print(f"  {line['subject']}: {line['seconds']}초, 정리 {line['notes']}, 서술형 {line['essays']}, "
-                  f"빈칸 {line['quiz']}, 거름 {line['rejected']} {line['error']}", flush=True)
+                  f"빈칸 {line['quiz']}, O/X {line['judges']}, 거름 {line['rejected']} {line['error']}", flush=True)
     compare.write_csv(out / 'compare_summary.csv', summary)
     compare.write_csv(out / 'compare_review.csv', rows)
     (out / 'preview.md').write_text(preview(rows), encoding='utf-8')

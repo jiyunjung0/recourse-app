@@ -22,6 +22,7 @@ import hmac
 import itertools
 import json
 import logging
+import mimetypes
 import os
 import secrets
 import threading
@@ -38,7 +39,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import generator, nlp, providers, verify
+from . import generator, grader, nlp, providers, verify
 
 MIN_MATERIAL = 20
 MAX_MATERIAL = 12_000     # 글자. 웹앱(public/app.js)의 MAX_TEXT와 같다
@@ -49,11 +50,17 @@ FAIL_LIMIT = 20          # 60초 동안 틀린 접근 코드가 이만큼이면 
 MAX_WAITING = 5          # 끝나지 않은 작업 수의 상한
 JOB_TTL = 900            # 끝난 작업을 지우기까지의 시간(초)
 MAX_ATTEMPTS = 2         # 모델 하나에 묻는 횟수 (처음 + 실패했을 때 한 번 더)
+COPY_RETRY_AT = 0.5      # 정리 문장 중 원문을 옮긴 것이 이 비율을 넘으면 구조로 다시 정리하게 한다
+GAP_EXTRA = {'notes': 3, 'essays': 1, 'quiz': 10, 'judges': 2}      # 빠진 범위를 채우느라 단원의 최대 개수를 넘기는 한도
+COPY_MIN_POINTS = 4      # 정리 문장이 이보다 적으면 비율을 따지지 않는다
 TIME_BUDGET = 55         # 초. 이만큼 지났으면 AI를 더 부르지 않고 Kiwi로 만든다 (API를 쓸 때)
 OPEN_PER_MINUTE = 15     # 접근 코드 없이 열 때, 한 사용자가 1분에 보낼 수 있는 요청 수
 PUBLIC = Path(__file__).resolve().parent.parent / 'public'
 
 log = logging.getLogger('recourse')
+
+# 브라우저는 모듈(.mjs)을 자바스크립트 형식으로 받아야 불러온다 (파이썬 기본값이 text/plain인 환경이 있다)
+mimetypes.add_type('text/javascript', '.mjs')
 
 
 class Window:
@@ -117,29 +124,80 @@ class Quota:
 def run_model(backend, sentences, material_type, subject, deadline=None):
     """
     모델에 묻고 원문 확인을 한다. 결과가 하나도 남지 않으면 고칠 점을 알려 주고 한 번 더 묻는다.
+    정리 문장 대부분이 원문을 옮겨 적은 것이면(COPY_RETRY_AT) 구조로 다시 정리하라고 한 번 더 묻고, 덜 옮긴 쪽을 쓴다.
     (결과 또는 None, 실패 이유, 시도 횟수)
     """
-    messages = generator.build_messages(sentences, material_type, subject)
-    reason = ''
+    base = generator.build_messages(sentences, material_type, subject)
+    messages, reason, best, tried = base, '', None, 0
     for attempt in range(1, MAX_ATTEMPTS + 1):
         if attempt > 1 and deadline and time.monotonic() > deadline:
-            return None, reason, attempt - 1
+            break
+        tried = attempt
         try:
             text = backend.complete(messages)
         except Exception as error:  # 원문은 로그에 남기지 않는다
             log.error('모델 실행 실패: %s', type(error).__name__)
-            return None, 'model_error', attempt
+            return (best[1], '', tried) if best else (None, 'model_error', tried)
         try:
             result = verify.verify(sentences, generator.parse_json(text))
         except ValueError:
-            reason = 'bad_output'
+            reason, note = 'bad_output', generator.RETRY_NOTE
         else:
             # 원문으로 바꾼 문장만 남은 것은 AI가 만든 것으로 치지 않는다
             if result['quiz'] or any(verify.written_points(result)):
-                return result, '', attempt
-            reason = 'nothing_passed'
-        messages = generator.retry_messages(generator.build_messages(sentences, material_type, subject), text)
-    return None, reason, MAX_ATTEMPTS
+                total, copied = verify.copy_stats(result)
+                ratio = copied / total if total else 0
+                if best is None or ratio < best[0]:
+                    best = (ratio, result)
+                if total < COPY_MIN_POINTS or ratio <= COPY_RETRY_AT:
+                    break
+                reason, note = 'copied', generator.COPY_NOTE
+            else:
+                reason, note = 'nothing_passed', generator.RETRY_NOTE
+        messages = generator.retry_messages(base, text, note)
+    return (best[1], '', tried) if best else (None, reason, tried)
+
+
+def _merge_gap(result, extra, sentences):
+    '''빠진 범위를 다시 물어 얻은 결과를, 이미 있는 것과 겹치지 않게 덧붙인다. 단원의 최대 개수는 조금만 넘긴다.'''
+    max_notes, max_quiz = verify.limits(sentences)
+    max_blocks, max_essays = verify.review_limits(sentences)
+    caps = {'notes': max_blocks + GAP_EXTRA['notes'], 'essays': max_essays + GAP_EXTRA['essays'],
+            'quiz': max_quiz + GAP_EXTRA['quiz'], 'judges': verify.judge_limit(sentences) + GAP_EXTRA['judges']}
+    marks = {'notes': lambda x: x['title'].lower(), 'essays': lambda x: x['question'], 'quiz': lambda x: (x['sentence'], x['answer']),
+             'judges': lambda x: x['sentence']}
+    out, added = dict(result), 0
+    for key, mark in marks.items():
+        items = list(result.get(key, []))
+        have = {mark(x) for x in items}
+        for item in extra.get(key, []):
+            if len(items) >= caps[key]:
+                break
+            if mark(item) not in have:
+                items.append(dict(item, by='gap'))
+                have.add(mark(item))
+                added += 1
+        out[key] = items
+    return out, added
+
+
+def fill_gaps(backend, result, sentences, material_type, subject, deadline=None):
+    '''
+    복습 자료가 한 문장도 다루지 않은 쪽(범위)이 많으면, 그 쪽들만 모아 한 번 더 묻는다.
+    큰 자료를 한 번에 요약시키면 앞쪽이나 눈에 띄는 쪽만 다뤄 어떤 범위는 복습에서 빠지기 때문이다.
+    (결과, 다시 물어 덧붙인 항목 수, 다시 물은 범위 수)
+    '''
+    missing, total = verify.gaps(result, sentences)
+    if len(missing) < verify.GAP_MIN_REGIONS or len(missing) < total * verify.GAP_RATIO:
+        return result, 0, 0
+    if deadline and time.monotonic() > deadline:
+        return result, 0, 0
+    picked = verify.subset(sentences, sorted(i for region in missing for i in region))
+    extra, _reason, _tried = run_model(backend, picked, material_type, subject, deadline)
+    if not extra:
+        return result, 0, len(missing)
+    merged, added = _merge_gap(result, extra, sentences)
+    return merged, added, len(missing)
 
 
 def as_list(backend):
@@ -159,8 +217,11 @@ def build_course(backends, sentences, material_type, subject, time_budget=None):
         result, reason, tried = run_model(backend, sentences, material_type, subject, deadline)
         attempts += tried
         if result:
+            result, gap_added, gap_regions = fill_gaps(backend, result, sentences, material_type, subject, deadline)
             result, added = verify.top_up(result, sentences)
-            return {'ok': True, 'mode': 'ai', 'model': backend.name, 'attempts': attempts, 'topped_up': added,
+            total, copied = verify.copy_stats(result)
+            return {'ok': True, 'mode': 'ai', 'model': backend.name, 'attempts': attempts, 'topped_up': added, 'gap_regions': gap_regions, 'gap_added': gap_added,
+                    'note_points': total, 'note_copied': copied,
                     'ms': int((time.monotonic() - started) * 1000), **result}
     return {'ok': True, 'mode': 'kiwi', 'model': '', 'fallback': reason, 'attempts': attempts,
             'ms': int((time.monotonic() - started) * 1000), **verify.kiwi_course(sentences)}
@@ -201,7 +262,7 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
     budget = TIME_BUDGET if models and all(getattr(m, 'service', None) for m in models) else None
     quota = Quota(OPEN_PER_MINUTE, daily_per_client, daily_limit) if open_access else None
 
-    accepted, failed = Window(RATE_LIMIT), Window(FAIL_LIMIT)
+    accepted, failed, grading = Window(RATE_LIMIT), Window(FAIL_LIMIT), Window(RATE_LIMIT)
     jobs, jobs_lock = {}, threading.Lock()
     running = threading.BoundedSemaphore(MAX_WAITING)
     sequence = itertools.count()      # 접수 순번 (Windows에서는 시각이 같게 찍힐 수 있다)
@@ -264,25 +325,32 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
             chunks.append(chunk)
         return b''.join(chunks)
 
-    @app.post('/api/generate')
-    async def generate(request: Request):
+    async def read_body(request):
+        """요청 본문 확인(출처, 크기, JSON, 접근 코드). (본문, None) 또는 (None, 거절 응답)"""
         if quota and other_site(request):
-            return reply(403, {'ok': False, 'error': 'bad_origin'})
+            return None, reply(403, {'ok': False, 'error': 'bad_origin'})
         raw = await read_limited(request)
         if raw is None:
-            return reply(413, {'ok': False, 'error': 'too_large'})
+            return None, reply(413, {'ok': False, 'error': 'too_large'})
         try:
             body = json.loads(raw.decode('utf-8'))
         except (ValueError, RecursionError):
-            return reply(400, {'ok': False, 'error': 'bad_json'})
+            return None, reply(400, {'ok': False, 'error': 'bad_json'})
         if not isinstance(body, dict):
-            return reply(400, {'ok': False, 'error': 'bad_json'})
+            return None, reply(400, {'ok': False, 'error': 'bad_json'})
         if access_code:
             if failed.full():
-                return reply(429, {'ok': False, 'error': 'locked'})
+                return None, reply(429, {'ok': False, 'error': 'locked'})
             if not hmac.compare_digest(str(body.get('code') or '').encode(), access_code.encode()):
                 failed.add()
-                return reply(401, {'ok': False, 'error': 'bad_code'})
+                return None, reply(401, {'ok': False, 'error': 'bad_code'})
+        return body, None
+
+    @app.post('/api/generate')
+    async def generate(request: Request):
+        body, refused = await read_body(request)
+        if refused:
+            return refused
 
         subject = ' '.join(str(body.get('subject') or '').split())[:40]
         material_type = body.get('type')
@@ -325,6 +393,40 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
         accepted.add()
         worker.submit(work, job_id, sentences, material_type, subject, use_ai)
         return reply(202, {'ok': True, 'job': job_id})
+
+    @app.post('/api/grade')
+    async def grade(request: Request):
+        """서술형 첨삭. 내 답을 AI에게 보내 채점 항목별로 확인한다 (grader.py). 답은 저장하지 않는다."""
+        body, refused = await read_body(request)
+        if refused:
+            return refused
+        given = grader.clean_input(body.get('question'), body.get('items'), body.get('answer'))
+        if not given:
+            return reply(400, {'ok': False, 'error': 'bad_input'})
+        if not models:
+            return reply(200, {'ok': False, 'error': 'no_ai'})
+        client = client_of(request)
+        if quota:
+            if quota.too_fast(client):
+                return reply(429, {'ok': False, 'error': 'rate_limited'})
+        elif grading.full():
+            return reply(429, {'ok': False, 'error': 'rate_limited'})
+        # 오늘 한도를 넘으면 첨삭을 받을 수 없다. 이때도 직접 표시해 채점할 수 있다
+        if quota and not quota.take(client):
+            return reply(200, {'ok': False, 'error': 'quota'})
+        grading.add()
+        if not running.acquire(blocking=False):
+            return reply(429, {'ok': False, 'error': 'busy'})
+        try:
+            result = await run_in_threadpool(grader.grade, models, *given)
+        except Exception as error:
+            log.error('첨삭 실패: %s', type(error).__name__)
+            return reply(500, {'ok': False, 'error': 'server_error'})
+        finally:
+            running.release()
+        if not result:
+            return reply(200, {'ok': False, 'error': 'model_error'})
+        return reply(200, {'ok': True, **result})
 
     @app.get('/api/jobs/{job_id}')
     def job_status(job_id: str):

@@ -64,7 +64,48 @@ test('백업은 복습 정리와 서술형을 옮기고, 모양이 틀린 항목
         },
     };
     const back = globalThis.Backup.parse(globalThis.Backup.make([saved], '2026-12-02T00:00:00Z')).entries[0].generated;
-    assert.deepEqual(back.notes, notes);
+    assert.deepEqual(back.notes, notes.map((b) => ({ ...b, kind: 'list' })));     // 틀이 없던 옛 정리는 목록
     assert.deepEqual(back.essays.map((e) => e.type), ['compare', 'explain']);
     assert.deepEqual(back.essays[0], essay);
+});
+
+const structured = {
+    title: '시간을 재는 기구', kind: 'compare', summary: { text: '두 기구는 재는 것이 다르다', sources: [S2, S3] },
+    points: [{ label: '측우기', text: '강우량 측정', sources: [S2] }, { label: '앙부일구', text: '시간과 절기', sources: [S3] }],
+};
+test('구조 정리: 틀, 한 줄 결론, 이름표가 백업과 다시 보기까지 이어진다', () => {
+    const saved = {
+        token: 'abcdef123456', subject: '한국사', type: 'fact', material: S1, exam_date: '2026-12-20', created: '2026-12-02',
+        plan: [{ id: 'r1', date: '2026-12-03', doneOn: null, result: null }], memory: {}, sessions: 0, mode: 'ai',
+        generated: { headlines: [], quiz: [], notes: [structured, { ...structured, kind: '모름', summary: { text: '근거 없음', sources: [] } }] },
+    };
+    const back = globalThis.Backup.parse(globalThis.Backup.make([saved], '2026-12-02T00:00:00Z')).entries[0].generated.notes;
+    assert.deepEqual(back[0], structured);
+    assert.equal(back[1].kind, 'list');
+    assert.equal(back[1].summary, undefined);              // 근거 없는 결론은 버린다
+    assert.equal(back[1].points[0].label, '측우기');
+    const block = C.reviewBlocks(back, [cloze('측우기', S2)]).blocks[0];
+    assert.deepEqual([block.kind, block.summary.text], ['compare', '두 기구는 재는 것이 다르다']);
+});
+
+const judges = [{ text: '세종은 1443년에 훈민정음을 반포하였다.', truth: false, sentence: S1 }, { text: '측우기는 강우량을 재는 기구이다.', truth: true, sentence: S2 }];
+test('O/X 문제: 빈칸 다음, 서술형 앞에 나오고 질문마다 따로 기록된다', () => {
+    const e = entry({ headlines: [], quiz: [cloze('측우기', S2)], judges, essays: [essay] });
+    const quiz = H.quiz(e);
+    assert.deepEqual(quiz.map((q) => q.kind || 'cloze'), ['cloze', 'judge', 'judge', 'essay']);
+    assert.deepEqual([quiz[1].truth, quiz[1].answer, quiz[1].sentence], [false, 'X', S1]);
+    assert.equal(new Set(quiz.map((q) => C.questionKey(q))).size, 4);
+    assert.equal(H.quiz(entry({ headlines: [], quiz: [], judges, essays: [] })).length, 2);     // O/X만 있어도 규칙 방식으로 바뀌지 않는다
+});
+test('O/X 문제: 백업은 모양이 맞는 것만 옮기고, 틀린 O/X는 근거 원문의 정리 묶음으로 다시 보인다', () => {
+    const saved = {
+        token: 'abcdef123456', subject: '한국사', type: 'fact', material: S1, exam_date: '2026-12-20', created: '2026-12-02',
+        plan: [{ id: 'r1', date: '2026-12-03', doneOn: null, result: null }], memory: {}, sessions: 0, mode: 'ai',
+        generated: { headlines: [], quiz: [], notes, judges: judges.concat([{ text: '정답 표시 없음', sentence: S1 }, { text: '근거 없음', truth: true, sentence: '' }, 'x']) },
+    };
+    const back = globalThis.Backup.parse(globalThis.Backup.make([saved], '2026-12-02T00:00:00Z')).entries[0].generated;
+    assert.deepEqual(back.judges, judges);
+    const wrong = H.quiz({ material: S1, generated: { headlines: [], quiz: [], judges } }).filter((q) => q.kind === 'judge');
+    const out = C.reviewBlocks(notes, wrong);
+    assert.deepEqual(out.blocks.map((b) => b.title), ['문자', '과학 기구']);
 });

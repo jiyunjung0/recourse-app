@@ -285,7 +285,7 @@ def check_meaning_of(headline, sources):
 # ---------- 빈칸 정답 ----------
 _NOUNISH = {'NNG', 'NNP', 'NNB', 'NR', 'SN', 'SL', 'SH', 'XSN', 'XR', 'SW'}
 _INSIDE = _NOUNISH | {'XPN', 'JKG', 'JC', 'SP', 'SS', 'SO', 'SSO', 'SSC', 'MM'}
-_CONTENT = {'NNG', 'NNP', 'NR', 'SN', 'SL', 'SH'}
+_CONTENT = {'NNG', 'NNP', 'NR', 'SN', 'SL', 'SH', 'XR'}      # XR: "타당", "건전"처럼 -하다가 붙는 어근도 용어다
 # 어느 문장에나 들어가서 빈칸으로 내면 답이 하나로 떠오르지 않는 말
 _GENERIC = {
     '과정', '방법', '이유', '내용', '결과', '특징', '역할', '기능', '종류', '부분', '상태', '현상', '문제', '경우',
@@ -293,8 +293,28 @@ _GENERIC = {
 }
 
 
+_EN_GENERIC = set('example examples following different important called known given based often usually people way ways thing things '
+                  'used using uses figure table chapter section slide item items part parts type types kind kinds case cases'.split())
+
+
+def check_answer_en(answer):
+    """영어 정답: Kiwi는 영어의 품사를 모른다. 불용어, 어디에나 쓰는 말, -ly 꾸밈말, 한 글자는 빈칸으로 내지 않는다."""
+    words = [w.lower().strip("-'") for w in _en_words(answer)]
+    if not words or len(''.join(words)) < 3:
+        return '정답이 명사가 아님'
+    if all(w in _EN_STOP or w in _EN_GENERIC for w in words):
+        return '어디에나 들어가는 말'
+    if len(words) == 1 and words[0].endswith('ly') and len(words[0]) > 4:
+        return '정답이 명사가 아님'
+    if words[0] in _EN_STOP or words[-1] in _EN_STOP:
+        return '정답이 낱말 중간에서 잘림'
+    return None
+
+
 def check_answer(sentence, start, answer):
     """문제의 정답으로 낼 수 없으면 이유를 돌려준다. (answer는 sentence의 start 위치에 있다)"""
+    if is_english(sentence):
+        return check_answer_en(answer)
     end = start + len(answer)
     inside = [t for t in nlp.tokens(sentence) if t.start < end and t.start + t.len > start and t.len > 0]
     tags = [t.tag.split('-')[0] for t in inside]
@@ -302,6 +322,12 @@ def check_answer(sentence, start, answer):
         return '정답을 분석할 수 없음'
     if inside[0].form in ('이', '그', '저', '해당', '이러한', '그러한') and tags[0] in ('MM', 'NP', 'NNG'):
         return '앞의 말을 가리키는 정답'
+    # "건전한 추론", "타당한 추론"처럼 용어에 -한이 붙어 꾸미는 말은 명사구로 본다 (어근/명사 + 하 + 관형어미 + 명사)
+    shown = list(tags)
+    for i in range(len(shown) - 3):
+        if shown[i] in ('NNG', 'XR') and shown[i + 1:i + 3] == ['XSA', 'ETM']:
+            shown[i:i + 3] = ['XR', 'XR', 'XR']
+    tags = shown
     if tags[-1] not in _NOUNISH or any(tag not in _INSIDE for tag in tags):
         return '정답이 명사가 아님'
     if not any(tag in _CONTENT for tag in tags):

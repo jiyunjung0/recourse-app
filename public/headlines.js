@@ -7,7 +7,7 @@
     var TYPE_NAME = { concept: '개념·정의', argument: '논증·서술', formula: '공식·문제풀이', fact: '사실·암기' };
 
     function clean(s) {
-        return s.replace(/^[\s\-•·*]+/, '').replace(/^\d{1,2}[.)]\s+/, '').replace(/\s+/g, ' ').trim();
+        return s.replace(/^[\s\-*•·▪▫■□●○◦◆◇▶▷►✓✔※➢➔➤➜‒–—−]+/, '').replace(/^\d{1,2}[.)]\s+/, '').replace(/\s+/g, ' ').trim();
     }
 
     // 문제로 내지 않을 줄: 수식과 깨진 기호, 머리말·꼬리말(교수 이름, 학교, 학기, 이메일, 강의 번호 등). 서버(verify.py의 is_noise)와 같은 규칙이다
@@ -184,16 +184,18 @@
         return marks ? parseInt(marks[marks.length - 1].slice(1), 10) : 0;
     }
 
-    // 빈칸 문제 다음에 서술형 문제를 낸다
+    // 빈칸 문제, O/X 문제, 서술형 문제 순서로 낸다
     function quiz(entry) {
         var g = entry.generated;
         // 화면에서 token을 덧붙이므로 복사해서 돌려준다
-        if (g && ((g.quiz && g.quiz.length) || (g.essays && g.essays.length))) {
+        if (g && ((g.quiz && g.quiz.length) || (g.essays && g.essays.length) || (g.judges && g.judges.length))) {
             return (g.quiz || []).map(function (q) {
                 var copy = { text: q.text, answer: q.answer, sentence: q.sentence };
                 if (q.kind) { copy.kind = q.kind; copy.title = q.title; copy.page = q.page; }
                 return copy;
-            }).concat((g.essays || []).map(function (e) {
+            }).concat((g.judges || []).map(function (j) {
+                return { kind: 'judge', text: j.text, truth: j.truth, answer: j.truth ? 'O' : 'X', sentence: j.sentence };
+            })).concat((g.essays || []).map(function (e) {
                 return { kind: 'essay', type: e.type, text: e.question, answer: '', sentence: '', items: e.items };
             }));
         }

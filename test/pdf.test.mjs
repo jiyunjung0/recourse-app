@@ -36,3 +36,10 @@ test('한도에 맞춰 줄일 때 줄 끝에서 자른다', () => {
     const out = P.trimTo(('가나다라마바사.\n').repeat(600), 4000);
     assert.ok(out.length <= 4000 && out.endsWith('.'));
 });
+
+test('슬라이드의 ➢ ‒ 같은 글머리표로 시작하는 줄은 앞 줄에 이어 붙이지 않는다', () => {
+    for (const glyph of ['➢', '‒', '▪']) {
+        const [text] = P.pagesToText([[body(700, 'Interfaces we use every day include'), body(680, `${glyph} Command line and menus`, 200)]]);
+        assert.equal(text, `Interfaces we use every day include\n${glyph} Command line and menus`, glyph);
+    }
+});
