@@ -677,9 +677,9 @@ class ProviderTest(unittest.TestCase):
         for banned in ('temperature', 'top_p', 'thinking', 'tool_choice'):
             self.assertNotIn(banned, sent)
 
-    def test_default_is_free_gemini_then_cheap_claude(self):
+    def test_default_is_cheap_claude_then_free_gemini(self):
         self.assertEqual((providers.GEMINI_DEFAULT_MODEL, providers.CLAUDE_DEFAULT_MODEL), ('gemini-3.5-flash-lite', 'claude-haiku-5-5'))
-        self.assertEqual(providers.DEFAULT_ORDER.split(','), ['gemini', 'claude', 'huggingface'])
+        self.assertEqual(providers.DEFAULT_ORDER.split(','), ['claude', 'gemini', 'huggingface'])
         # Haiku는 서버 쪽 대체 모델 설정이 없고, 생각의 정도는 낮게, 표본 추출 설정은 보내지 않는다
         backend, calls = self.claude(providers.CLAUDE_DEFAULT_MODEL)
         backend.complete(self.MESSAGES)
@@ -711,7 +711,9 @@ class ProviderTest(unittest.TestCase):
         try:
             self.assertEqual([b.service for b in providers.from_env(env)], ['Anthropic', 'Hugging Face'])
             full = providers.from_env(dict(env, GEMINI_API_KEY='gm-test-value'))
-            self.assertEqual([b.service for b in full], ['Google', 'Anthropic', 'Hugging Face'])
+            self.assertEqual([b.service for b in full], ['Anthropic', 'Google', 'Hugging Face'])
+            gemini_first = providers.from_env(dict(env, GEMINI_API_KEY='gm-test-value', LLM_ORDER='gemini,claude'))
+            self.assertEqual([b.service for b in gemini_first], ['Google', 'Anthropic'])
             swapped = providers.from_env(dict(env, LLM_ORDER='huggingface, claude'))
             self.assertEqual([b.service for b in swapped], ['Hugging Face', 'Anthropic'])
             self.assertEqual(swapped[1].name, 'claude-haiku-5-5')

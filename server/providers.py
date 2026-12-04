@@ -5,7 +5,7 @@ API 키로 AI 모델을 부른다. 환경 변수에 키가 있는 것만 만든�
   GEMINI_API_KEY      Gemini API (무료 요금제는 보낸 내용을 Google이 제품 개선에 쓴다)
   HF_TOKEN            Hugging Face Inference Providers (공개 LLM)
   ANTHROPIC_API_KEY   Claude API
-  LLM_ORDER           시도하는 순서. 기본 "gemini,claude,huggingface" (앞의 것이 실패하면 다음 것)
+  LLM_ORDER           시도하는 순서. 기본 "claude,gemini,huggingface" (앞의 것이 실패하면 다음 것)
   GEMINI_MODEL        기본 gemini-3.5-flash-lite
   HF_MODEL            기본 Qwen/Qwen3.5-9B
   CLAUDE_MODEL        기본 claude-haiku-5-5
@@ -25,9 +25,9 @@ HF_DEFAULT_MODEL = 'Qwen/Qwen3.5-9B'
 GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions'
 # 2026-12-01 실제 키 점검: 3.8 Flash는 50초 안에 답이 없었고(자료 1개, 한 번), 3.5 Flash-Lite는 5개 모두 성공(평균 2.6초)
 GEMINI_DEFAULT_MODEL = 'gemini-3.5-flash-lite'
-# 2026-12-02 사용자 결정(성능 대비 가격): 무료 Gemini를 먼저 쓰고, 실패하면 값이 싼 Haiku. 품질이 모자라면 설정으로 바꾼다
+# 2026-12-04 사용자 결정(일관성): AI에 따라 결과의 질이 흔들리지 않게 Haiku를 먼저 쓰고, 실패하면 무료 Gemini. 무료를 먼저 쓰려면 LLM_ORDER=gemini,claude
 CLAUDE_DEFAULT_MODEL = 'claude-haiku-5-5'
-DEFAULT_ORDER = 'gemini,claude,huggingface'
+DEFAULT_ORDER = 'claude,gemini,huggingface'
 # 서버 함수의 실행 시간 안에 끝나도록 한 번 기다리는 시간(초)을 정한다
 HF_TIMEOUT = 40
 GEMINI_TIMEOUT = 50

@@ -12,3 +12,6 @@ __pycache__/
 /ai_check_result_before/
 /legacy_claude_js/
 /*.png
+
+.vercel
+.env*

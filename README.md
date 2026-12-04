@@ -39,8 +39,8 @@ node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/back
 
 ## 흐름
 ```
-배포(Vercel):  웹앱(public/) ──같은 주소──> FastAPI(app.py → server/) ──> ① Gemini 3.5 Flash-Lite (무료)
-                                                  │                    ② 실패하면 Claude Haiku 5.5 (유료, 저가)
+배포(Vercel):  웹앱(public/) ──같은 주소──> FastAPI(app.py → server/) ──> ① Claude Haiku 5.5 (유료, 저가)
+                                                  │                    ② 실패하면 Gemini 3.5 Flash-Lite (무료)
                                                   │                    ③ 실패하면 Hugging Face API (크레딧 필요)
                                                   │                    ④ 모두 안 되면 형태소 분석(Kiwi)
                                                   │   (키를 넣은 것만 부른다)
@@ -94,7 +94,7 @@ node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/back
 | Gemini 3.8 Flash, 4 Hydrogen | 0 | | | | | 두 번 모두 503 "수요가 많다"로 답하지 않았다. 앞서 50초 안에 답이 없던 것도 이 혼잡 때문일 가능성이 크다 |
 
   - 예시 글이 4~12문장으로 짧아 문제 수(빈칸 포함)가 15개보다 적게 나온다. 실제 강의 분량으로는 재지 않았다.
-  - **결정:** 기본 구성(무료 Gemini Flash-Lite → 실패하면 Haiku 5.5)을 유지한다. 서술형 질을 우선하면 `LLM_ORDER=claude,gemini`, 더 높이려면 `CLAUDE_MODEL=claude-sonnet-5-5`(비용 약 20배)로 바꾼다. 독립된 평가가 아니라 7개 예시를 직접 읽은 판단이다.
+  - **결정(2026-12-04 변경):** AI에 따라 결과의 질이 흔들리지 않도록 **Haiku 5.5를 먼저 쓰고, 실패하면 무료 Gemini Flash-Lite**로 한다. 무료를 먼저 쓰려면 `LLM_ORDER=gemini,claude`, 더 높이려면 `CLAUDE_MODEL=claude-sonnet-5-5`(비용 약 20배)로 바꾼다. 독립된 평가가 아니라 7개 예시를 직접 읽은 판단이다.
 - **확인하지 못한 것:** 화면의 나머지 흐름(복습, 다시 보기)은 가짜 AI 답으로 확인했다. 원문 확인은 뜻의 정확성, 정리의 논리 흐름, 서술형 질문의 좋고 나쁨을 판단하지 못한다. 영어는 한국어와 다른 규칙(숫자, 부정, 늘고 줄기, 대문자 이름, 낱말 출처)으로 확인하는데, 직접 쓴 11문장(충실 6, 틀림 5)으로만 재 봤고 충실한 6개가 통과하고 틀린 5개를 모두 바꿨다. 영어 원문을 한국어로 풀어 쓰면 확인할 수 없어 원문으로 바꾼다.
 
 ## 복습 흐름 (2026-12-01부터)
@@ -226,7 +226,7 @@ npx vercel@latest --prod
 | `GEMINI_API_KEY` | (본인 키) | Google AI Studio에서 만든 키 |
 | `HF_TOKEN` | (본인 토큰) | Hugging Face 설정에서 만든 토큰. Inference Providers 호출 권한만 준다 |
 | `ANTHROPIC_API_KEY` | (본인 키) | Claude Console에서 만든 키 |
-| `LLM_ORDER` | (선택) | 기본 `gemini,claude,huggingface`. 품질이 모자라 Haiku를 먼저 쓰려면 `claude,gemini` |
+| `LLM_ORDER` | (선택) | 기본 `claude,gemini,huggingface`. 무료 Gemini를 먼저 쓰려면 `gemini,claude` |
 | `GEMINI_MODEL` | (선택) | 기본 `gemini-3.5-flash-lite` |
 | `CLAUDE_MODEL` | (선택) | 기본 `claude-haiku-5-5`. 서술형 등에서 모자라면 `claude-sonnet-5-5` |
 | `HF_MODEL` | (선택) | 기본 `Qwen/Qwen3.5-9B` |
@@ -245,7 +245,7 @@ npx vercel@latest --prod
 - 무료 요청 한도(분당·하루)는 공개 문서에 모델별 값이 없다. AI Studio의 한도 화면에서 확인한다. 한도를 넘으면 다음 모델이나 Kiwi로 만든다.
 
 ### 비용
-- **구성(2026-12-02 결정):** 무료 Gemini를 먼저 쓰고, **호출이 실패하거나 통과한 결과가 하나도 없을 때** Haiku로 넘어간다. 결과의 질이 낮다고 자동으로 넘어가지는 않는다. 같은 강의를 비교해 사람이 정한다.
+- **구성(2026-12-04 변경):** Haiku를 먼저 쓰고, **호출이 실패하거나 통과한 결과가 하나도 없을 때** 무료 Gemini로 넘어간다. 결과의 질이 낮다고 자동으로 넘어가지는 않는다. 같은 강의를 비교해 사람이 정한다.
 - AI는 자료를 코스로 만들 때만 부른다. 복습, 일정, 채점에는 부르지 않는다.
 - Haiku만 쓸 때 하루 비용의 대략적인 상한: 요청 하나를 입력 12,000토큰, 출력 8,000토큰(설정한 최대)으로 보고 두 번 시도해도 약 $0.01이다. 하루 400요청이면 약 $4이다. 토큰 수는 재지 않은 가정이며, 확실한 상한은 Claude Console의 사용 한도다.
 - 키를 넣기 전에 **API 서비스에서 사용 한도를 정한다**: Claude Console은 선불 크레딧을 넣고 자동 충전을 끄거나 월 한도를 정한다. Hugging Face 무료 계정은 월 크레딧이 **없다**(2026-12-01 [가격 문서](https://huggingface.co/docs/inference-providers/en/pricing). 11-29에 확인했을 때는 월 $0.10이었다). API를 쓰려면 크레딧을 사거나 PRO여야 한다. 돈 없이 공개 모델을 비교하려면 Colab 비교 노트북을 쓴다.
@@ -259,7 +259,7 @@ npx vercel@latest --prod
 ```powershell
 python tools/run_with_ai.py
 ```
-키를 이 창에 직접 입력하고 http://localhost:8790 을 연다. 이 컴퓨터에서만 접속된다. Claude를 먼저 쓰려면 `--claude-first`(유료). 코스를 만들면 넣은 자료가 AI 서비스로 전송된다. 교수 강의 자료처럼 밖으로 보내면 안 되는 자료는 Gemini 무료 요금제에 넣지 않는다.
+키를 이 창에 직접 입력하고 http://localhost:8790 을 연다. 이 컴퓨터에서만 접속된다. 기본은 Claude 먼저이고, 무료 Gemini를 먼저 쓰려면 `--gemini-first`. 코스를 만들면 넣은 자료가 AI 서비스로 전송된다. 교수 강의 자료처럼 밖으로 보내면 안 되는 자료는 Gemini 무료 요금제에 넣지 않는다.
 
 ## 이 컴퓨터에서 실행 (AI 모델 없이 Kiwi)
 ```powershell
