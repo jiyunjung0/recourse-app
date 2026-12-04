@@ -19,7 +19,7 @@ MIN_HEADLINES = 3       # AI 결과가 이보다 적게 남으면 Kiwi 결과로
 MIN_QUIZ = 15           # 단원 하나는 서술형을 합쳐 15문제 이상으로 복습한다. 문장이 모자라면 문장 수까지만
 QUIZ_PER_SENTENCE = 2   # 한 문장에서 낼 빈칸 수. 한 문장만 여러 번 묻지 않게
 # 복습 정리와 서술형의 최대 개수: (이 길이까지, 정리 묶음, 서술형)
-REVIEW_SIZES = [(600, 3, 2), (4000, 5, 4), (10 ** 9, 8, 5)]
+REVIEW_SIZES = [(600, 3, 3), (4000, 5, 6), (10 ** 9, 8, 8)]
 MIN_POINTS = 3          # 정리 문장이 이보다 적으면 원문 문장 읽을거리를 대신 보여 준다
 MAX_POINTS = 5          # 묶음 하나의 문장 수
 MIN_ITEMS, MAX_ITEMS = 2, 6     # 서술형 하나의 채점 항목 수
@@ -414,6 +414,11 @@ def check_notes(sentences, value, limit):
     return out, rejected
 
 
+# 정의 한 문장으로 답이 끝나는 질문은 서술형이 아니다 (이유, 조건, 비교를 묻는 말이 함께 있으면 통과)
+_SHALLOW_Q = re.compile(r'무엇(?:인가|입니까|이라고)|정의하(?:라|시오)|란 무엇|뜻은 무엇|what is|what are|define\b', re.I)
+_DEEP_Q = re.compile(r'왜|이유|어떻게|어떤 차이|차이|비교|구분|조건|경우|때문|한계|문제가|과정|순서|관계|영향|달라|바뀌|why|how|compare|differ|distinguish|if |what happens|limit|relationship|effect', re.I)
+
+
 def check_essays(sentences, value, limit):
     document = ' '.join(sentences)
     out, rejected, seen = [], [], set()
@@ -428,6 +433,9 @@ def check_essays(sentences, value, limit):
         problem = _outside(question, document)
         if problem:
             rejected.append(problem)
+            continue
+        if _SHALLOW_Q.search(question) and not _DEEP_Q.search(question):
+            rejected.append('정의만 묻는 질문')
             continue
         if nlp.squash(question) in seen:
             rejected.append('중복 항목')

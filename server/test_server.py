@@ -830,6 +830,39 @@ class BrokenSentenceTest(unittest.TestCase):
             self.assertIn(phrase, generator.SYSTEM)
 
 
+class EssayDepthTest(unittest.TestCase):
+    """대학 수준의 서술형: 정의 한 문장으로 끝나는 질문은 내지 않고, 이유·조건·비교를 묻는 질문은 통과한다."""
+    TEXT = ('학습률은 한 번에 매개변수를 옮기는 폭을 정한다.\n'
+            '학습률이 너무 크면 손실이 진동하거나 발산할 수 있다.\n'
+            '학습률이 너무 작으면 학습이 매우 느려진다.')
+    SENTENCES = verify.split_sentences(TEXT)
+
+    def run_essay(self, question):
+        items = [{'text': '학습률이 너무 크면 손실이 진동하거나 발산할 수 있다', 'refs': [2]},
+                 {'text': '학습률이 너무 작으면 학습이 매우 느려진다', 'refs': [3]}]
+        return verify.check_essays(self.SENTENCES, [{'type': 'explain', 'question': question, 'items': items}], 5)
+
+    def test_definition_only_questions_are_rejected(self):
+        for shallow in ('학습률이란 무엇인가?', '학습률을 정의하시오.', '학습률의 뜻은 무엇입니까?'):
+            out, rejected = self.run_essay(shallow)
+            self.assertEqual(out, [], shallow)
+            self.assertIn('정의만 묻는 질문', rejected, shallow)
+
+    def test_reason_condition_and_comparison_questions_pass(self):
+        for deep in ('학습률이 너무 크면 결과가 어떻게 되고 그 이유는 무엇인가?', '학습률이 너무 크거나 작을 때의 차이를 비교하여 설명하시오.', '왜 학습률이 너무 작으면 학습이 느려지는지 설명하시오.'):
+            out, rejected = self.run_essay(deep)
+            self.assertEqual(len(out), 1, (deep, rejected))
+
+    def test_prompt_asks_for_reasoning_questions_and_a_reason_item(self):
+        for phrase in ('조건 변화', '한계와 실패', '이유나 작동 원리를 말하는 항목을 하나 이상', '이 복습 자료의 중심이다'):
+            self.assertIn(phrase, generator.SYSTEM)
+
+    def test_more_essays_are_allowed_per_unit(self):
+        self.assertEqual(verify.review_limits(['가' * 100])[1], 3)
+        self.assertEqual(verify.review_limits(['가' * 3000])[1], 6)
+        self.assertEqual(verify.review_limits(['가' * 9000])[1], 8)
+
+
 class CoverageTest(unittest.TestCase):
     def test_counts_sentences_and_pages_that_the_review_material_touches(self):
         text = '[1쪽]\nCognitive factors\nAttention is selective and limited.\n[2쪽]\nMemory\nWorking memory holds a few items at a time.\n[3쪽]\nForgetting\nMemory traces weaken as time passes without use.'
@@ -1163,7 +1196,7 @@ class LongMaterialTest(unittest.TestCase):
 
     def test_prompt_states_the_limits_once(self):
         system = generator.build_messages(S, 'fact', '한국사')[0]['content']
-        for wanted in ('3개까지의 묶음', '): 2개까지.', '정답을 20개까지', '핵심 개념이나 논증마다 하나', '명사나 명사구여야'):
+        for wanted in ('3개까지의 묶음', '): 3개까지.', '정답을 20개까지', '정의 한 문장으로 답이 끝나는 질문은 내지 않는다', '명사나 명사구여야'):
             self.assertIn(wanted, system)
         self.assertNotIn('_limit', system)
 
