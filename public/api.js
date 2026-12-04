@@ -4,7 +4,9 @@
 */
 (function () {
     var cfg = window.READD_CONFIG || {};
-    var live = !!cfg.APPS_SCRIPT_URL;
+    // 이 컴퓨터(localhost)나 파일로 열었을 때는 기록을 시트로 보내지 않는다. 시험과 평가 때의 접속이 지표에 섞이지 않게 한다
+    var LOCAL = /^(localhost|127\.0\.0\.1|\[::1\]|)$/.test(location.hostname);
+    var live = !!cfg.APPS_SCRIPT_URL && !LOCAL;
 
     function uid() {
         if (window.crypto && crypto.randomUUID) return crypto.randomUUID();

@@ -9,10 +9,26 @@
 
  받는 값: 서버 시각, 무작위 사용자 번호, 접속 번호, 동작 이름, 코스 번호(무작위), 세부 값, 기기 종류.
  과목명, 복습 내용, 이름, 이메일, IP는 받지도 저장하지도 않는다.
- 시트의 공개 범위는 "제한됨"으로 둔다.
+ 시트의 공개 범위: 제출 양식이 DB 주소를 공개하라고 하므로 "링크가 있는 모든 사용자 - 뷰어"로 둔다.
+ 이 시트에는 무작위 번호와 동작 이름만 있어서 개인 정보가 없다. 편집 권한은 주지 않는다.
 */
 var EVENTS = ['visit', 'material_added', 'report_open', 'report_preview', 'report_done', 'reschedule', 'practice_done', 'share'];
 var HEADER = ['time', 'user', 'session', 'event', 'course', 'detail', 'device'];
+
+// 시트 주소의 /d/ 와 /edit 사이의 긴 글자. 비워 두면 이 스크립트가 붙어 있는 시트를 쓴다.
+// 스크립트를 시트의 확장 프로그램 메뉴가 아닌 곳에서 만들었으면 여기에 적는다.
+var SHEET_ID = '';
+
+function spreadsheet_() {
+  return SHEET_ID ? SpreadsheetApp.openById(SHEET_ID) : SpreadsheetApp.getActive();
+}
+
+// usage 탭이 없으면 만든다 (setup을 실행하지 않았어도 기록이 쌓이게)
+function usageSheet_(ss) {
+  var sheet = ss.getSheetByName('usage') || ss.insertSheet('usage');
+  if (sheet.getLastRow() === 0) sheet.appendRow(HEADER);
+  return sheet;
+}
 
 // 시트에서 수식으로 실행되지 않게 하고, 길이를 제한한다
 function clean_(value, max) {
@@ -29,13 +45,14 @@ function doPost(e) {
     if (!body || body.action !== 'event' || EVENTS.indexOf(body.event) < 0) return json_({ ok: false });
     if (!/^[A-Za-z0-9\-]{6,64}$/.test(String(body.uid || ''))) return json_({ ok: false });
     lock.waitLock(10000);
-    SpreadsheetApp.getActive().getSheetByName('usage').appendRow([
+    usageSheet_(spreadsheet_()).appendRow([
       new Date(), clean_(body.uid, 64), clean_(body.session, 64), body.event,
       clean_(body.token, 64), clean_(body.detail, 200), clean_(body.device, 10)
     ]);
     return json_({ ok: true });
   } catch (err) {
-    return json_({ ok: false });
+    // 원인을 알 수 있게 짧은 오류 설명을 돌려준다 (내부 주소나 값은 담지 않는다)
+    return json_({ ok: false, error: String(err).slice(0, 120) });
   } finally {
     lock.releaseLock();
   }
@@ -52,9 +69,8 @@ function usersWith_(event) {
 }
 
 function setup() {
-  var ss = SpreadsheetApp.getActive();
-  var usage = ss.getSheetByName('usage') || ss.insertSheet('usage');
-  if (usage.getLastRow() === 0) usage.appendRow(HEADER);
+  var ss = spreadsheet_();
+  usageSheet_(ss);
 
   var summary = ss.getSheetByName('summary') || ss.insertSheet('summary');
   var rows = [

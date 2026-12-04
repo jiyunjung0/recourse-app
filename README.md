@@ -137,7 +137,7 @@ node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/back
 | Gemini API (제출한 폼에는 없음, 2026-12-01 추가) | 연결 코드. 점검 도구로 **3.5 Flash-Lite 실제 호출 성공**(2026-12-01, 예시 글 5개). 앱 화면에서는 아직 |
 | 원문 확인 + Kiwi(kiwipiepy) | 구현·시험 |
 | 복습 일정, ts-fsrs 문제 순서, localStorage | 구현·시험 |
-| Apps Script·Sheets 이용 기록 | 코드 작성, 가짜 시트로 시험. **구글 시트 배포는 아직** |
+| Apps Script·Sheets 이용 기록 | 구글 시트와 Apps Script 웹 앱을 만들었고, 시험 기록 한 줄이 `usage` 탭에 쌓이는 것을 확인했다(2026-12-04). 앱에서 실제로 기록을 보내는 것은 배포 주소에서만 켜진다. 배포는 아직 |
 | 배포 | **Vercel** 설정 작성. 배포는 아직 |
 | Tesseract.js | 이후 검토 (만들지 않음) |
 
@@ -305,8 +305,12 @@ Gemini 후보: gemini-3.5-flash-lite, gemini-3.8-flash, gemini-4-hydrogen (2026-
 후보: kanana-1.5-8b-instruct(Apache-2.0), A.X-4.0-Light(Apache-2.0), Qwen3-8B(Apache-2.0), Midm-2.0-Mini(MIT). 2026-11-29에 모델 페이지에서 확인했다. 어느 것이 나은지는 아직 모른다.
 
 ## 이용 기록
-`usage_log/Code.gs`의 설명대로 **새 구글 시트**에 배포하고, 노트북의 `USAGE_URL`(Netlify라면 `public/config.js`의 `APPS_SCRIPT_URL`)에 주소를 넣는다.
+`usage_log/Code.gs`의 설명대로 **새 구글 시트**에 붙이고 `setup`을 한 번 실행한 뒤 웹 앱으로 배포한다(실행: 나, 액세스: 모든 사용자). 나온 `/exec` 주소를 `public/config.js`의 `APPS_SCRIPT_URL`에 넣는다(지금은 넣어 두었다).
 `summary` 탭에서 자료를 등록한 사람 중 첫 복습을 끝낸 비율을 본다. 과목명, 자료 내용, 이메일은 보내지 않는다. 주소가 공개되어 있어 누구나 가짜 기록을 보낼 수 있으므로, 이 값은 참고 자료다.
+- 스크립트를 시트의 확장 프로그램 메뉴가 아닌 곳에서 만들었으면 `Code.gs`의 `SHEET_ID`에 시트 주소의 긴 글자를 적는다. `usage` 탭이 없으면 코드가 만든다.
+- **이 컴퓨터(localhost)나 파일로 열었을 때는 기록을 보내지 않는다.** 평가자나 개발 중의 접속이 지표에 섞이지 않게 하기 위해서다(`public/api.js`).
+- 시트는 제출 양식이 공개를 요구해서 "링크가 있는 모든 사용자 - 뷰어"로 둔다. 무작위 번호와 동작 이름만 있다.
+- 확인하지 못한 것: 앱 화면에서 보낸 기록이 시트에 쌓이는 것(배포 주소가 있어야 한다), `summary` 탭의 숫자.
 
 ## 테스트
 ```powershell
@@ -315,7 +319,7 @@ node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/back
 ```powershell
 python -m unittest server.test_server
 ```
-2026-12-03: 웹 85개, 서버 85개 통과. 화면은 이 컴퓨터의 휴대폰 크기 브라우저에서 눌러 확인했다(실제 휴대폰은 아직). 복습 정리와 서술형 화면은 가짜 AI 답으로 확인했다.
+2026-12-04: 웹 89개, 서버 85개 통과. 화면은 이 컴퓨터의 휴대폰 크기 브라우저에서 눌러 확인했다(실제 휴대폰은 아직). 복습 정리와 서술형 화면은 가짜 AI 답으로 확인했다.
 
 ## 아직 없는 것과 한계
 - 앱 알림, 로그인.
