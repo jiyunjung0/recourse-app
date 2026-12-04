@@ -64,6 +64,7 @@ button:focus-visible { outline: 3px solid rgba(var(--accent-rgb), 0.45); outline
 .app-mark { width: 32px; height: 32px; display: block; }
 .app-top-side { display: inline-flex; align-items: center; gap: 8px; }
 .app-date { font-size: 0.78rem; font-weight: 700; color: var(--sub); background: var(--soft); padding: 4px 10px; border-radius: 999px; }
+@media (max-width: 430px) { .app-date { display: none; } }
 .app-install { border: 1px solid var(--line); color: var(--ink); background: var(--card); border-radius: 999px; padding: 4px 12px; font-size: 0.78rem; font-weight: 700; }
 
 .app-main { padding: 6px var(--side) 0; }
@@ -71,7 +72,7 @@ button:focus-visible { outline: 3px solid rgba(var(--accent-rgb), 0.45); outline
 body:not([data-view="today"]) .app-top { display: none; }
 body:not([data-view="today"]) .app-main { padding-top: calc(18px + env(safe-area-inset-top)); }
 body[data-view="course"] .app-main { padding-top: 0; }
-body[data-view="today"] .app-main, body[data-view="materials"] .app-main { padding-bottom: 72px; }
+body[data-view="today"] .app-main, body[data-view="materials"] .app-main { padding-bottom: 12px; }
 
 .view { display: none; }
 .view.active { display: block; animation: fade 0.22s ease; }
@@ -210,7 +211,8 @@ body[data-view="today"] .app-main, body[data-view="materials"] .app-main { paddi
 .cal-day { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 0; min-height: 56px; padding: 3px 0 2px; background: none; border: 0; border-radius: 12px; }
 .cal-day.picked { background: var(--soft); box-shadow: inset 0 0 0 1.5px var(--pin); }
 .cal-num { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; font-size: 0.88rem; font-weight: 700; }
-.cal-num.with-month { font-size: 0.72rem; font-weight: 800; letter-spacing: -0.04em; }
+.cal-month { grid-column: 1 / -1; padding: 10px 6px 4px; font-size: 0.82rem; font-weight: 800; color: var(--accent); }
+.cal-day.month-first .cal-num { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 4px; }
 .cal-day.past .cal-num { color: var(--sub); font-weight: 500; opacity: 0.75; }
 .cal-day.has .cal-num { background: var(--accent-soft); color: var(--accent); font-weight: 800; }
 .cal-day.exam .cal-num { box-shadow: inset 0 0 0 2px var(--ink); }
@@ -422,17 +424,15 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 
 /* ---------- 새 코스 버튼(떠 있는 버튼)과 아래 탭 ---------- */
 .fab {
-	position: fixed; z-index: 45;
-	right: max(16px, calc(50% - 244px));
-	bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 14px);
-	display: inline-flex; align-items: center; gap: 6px;
-	height: 52px; padding: 0 20px 0 16px;
-	border: 1px solid rgba(var(--accent-rgb), 0.22); border-radius: 999px; color: var(--on); font-weight: 800; font-size: 0.95rem;
-	background: var(--pastel);
-	box-shadow: 0 8px 20px rgba(var(--ink-rgb), 0.18);
+	display: inline-flex; align-items: center; gap: 5px;
+	height: 36px; padding: 0 14px 0 11px;
+	border: 1px solid rgba(var(--accent-rgb), 0.22); border-radius: 999px; color: var(--on); font-weight: 800; font-size: 0.84rem;
+	background: var(--pastel); white-space: nowrap;
 }
-.fab svg { width: 20px; height: 20px; }
+.fab svg { width: 16px; height: 16px; }
 .fab:active { transform: scale(0.97); }
+.head-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.head-row .fab { margin-top: 4px; }
 
 .tabbar {
 	position: fixed; left: 50%; transform: translateX(-50%); bottom: 0; z-index: 50;
@@ -447,9 +447,28 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .tab.active { color: var(--accent); background: var(--accent-soft); }
 .tab-dot { position: absolute; top: 5px; left: calc(50% + 8px); width: 9px; height: 9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--card); }
 
-/* ---------- 데스크톱: 휴대폰 화면처럼 가운데에 ---------- */
-@media (min-width: 960px) {
-	body.app { margin: 22px auto 0; min-height: calc(100dvh - 22px); border-radius: 30px 30px 0 0; box-shadow: 0 30px 90px rgba(var(--ink-rgb), 0.22); }
-	.app-top { border-radius: 30px 30px 0 0; padding-top: 18px; }
-	.view.flow.active { min-height: calc(100dvh - 22px); }
+/* ---------- 큰 화면(PC): 폰 화면을 늘리지 않고 위쪽 메뉴와 넓은 본문으로 ---------- */
+@media (min-width: 900px) {
+	:root { --side: 32px; }
+	body.app { max-width: none; width: 100%; margin: 0; padding: 60px 0 48px; box-shadow: none; border-radius: 0; }
+	body.app.in-flow { padding-top: 0; }
+	.tabbar {
+		top: 0; bottom: auto; left: 0; transform: none; max-width: none; width: 100%; height: 56px;
+		padding: 0 max(var(--side), calc((100% - 720px) / 2 + var(--side)));
+		grid-template-columns: repeat(4, 132px); justify-content: start; gap: 4px;
+		border-top: 0; border-bottom: 1px solid var(--line);
+	}
+	.tab { flex-direction: row; gap: 8px; margin: 8px 0; font-size: 0.86rem; }
+	.tab svg { width: 20px; height: 20px; }
+	.tab-dot { top: 8px; left: auto; right: 14px; }
+	.app-top, .app-main { max-width: none; padding-left: max(var(--side), calc((100% - 720px) / 2 + var(--side))); padding-right: max(var(--side), calc((100% - 720px) / 2 + var(--side))); }
+	.app-top { top: 56px; padding-top: 14px; }
+	body[data-view="materials"] .app-main { padding-left: max(var(--side), calc((100% - 1000px) / 2 + var(--side))); padding-right: max(var(--side), calc((100% - 1000px) / 2 + var(--side))); }
+	.view.flow.active { min-height: calc(100dvh - 8px); }
+	/* 일정: 왼쪽 달력, 오른쪽 그날의 복습과 내 과목 */
+	#scheduleBody { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); column-gap: 28px; align-items: start; }
+	#scheduleBody > .calendar { grid-column: 1; grid-row: 1 / span 6; }
+	#scheduleBody > :not(.calendar) { grid-column: 2; }
+	.cal-day { min-height: 64px; }
+	.screen-bar { margin-left: calc(var(--side) * -1); margin-right: calc(var(--side) * -1); }
 }
