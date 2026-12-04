@@ -320,6 +320,60 @@ class ReviewPackTest(unittest.TestCase):
         self.assertEqual(list(providers.SCHEMA['properties']), list(generator.KEYS))
 
 
+def load_analyzer():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('analyze_usage', 'tools/analyze_usage.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class AnalyzeUsageTest(unittest.TestCase):
+    def setUp(self):
+        self.a = load_analyzer()
+
+    def rows(self, *items):
+        return [dict(zip(['time', 'user', 'session', 'event', 'course', 'detail', 'device'], item)) for item in items]
+
+    def test_korean_sheet_time_is_parsed(self):
+        self.assertEqual(str(self.a.parse_time('2026. 12. 4 오전 10:53:49')), '2026-12-04 10:53:49')
+        self.assertEqual(str(self.a.parse_time('2026. 12. 4 오후 12:05:00')), '2026-12-04 12:05:00')
+        self.assertEqual(str(self.a.parse_time('2026. 12. 4 오전 12:05:00')), '2026-12-04 00:05:00')
+        self.assertIsNone(self.a.parse_time('아무 글'))
+
+    def test_counts_skip_test_users_and_respect_the_deadline(self):
+        rows = self.rows(
+            ('2026. 12. 4 오전 9:00:00', 'u-aaaaaa', 's', 'visit', '', '', 'mobile'),
+            ('2026. 12. 4 오전 9:05:00', 'u-aaaaaa', 's', 'material_added', 'c1', '', 'mobile'),
+            ('2026. 12. 5 오전 9:00:00', 'u-aaaaaa', 's', 'report_done', 'c1', '', 'mobile'),
+            ('2026. 12. 4 오전 9:10:00', 'u-bbbbbb', 's', 'material_added', 'c2', '', 'mobile'),
+            ('2026. 12. 20 오전 9:00:00', 'u-bbbbbb', 's', 'report_done', 'c2', '', 'mobile'),
+            ('2026. 12. 4 오전 9:20:00', 'u-cccccc', 's', 'report_done', 'c3', '', 'mobile'),     # 등록 기록이 없는 완료는 세지 않는다
+            ('2026. 12. 4 오전 9:30:00', 'test-dddd', 's', 'material_added', 'c4', '', 'mobile'),
+            ('2026. 12. 4 오전 9:31:00', 'u-eeeeee', 's', 'report_preview', '', '', 'mobile'))   # 샘플 체험
+        self.assertEqual({k: v for k, v in self.a.analyze(rows).items() if k in ('registered', 'done', 'visitors')},
+                         {'registered': 2, 'done': 2, 'visitors': 1})
+        within = self.a.analyze(rows, days=7)
+        self.assertEqual((within['registered'], within['done'], within['test_rows']), (2, 1, 1))
+
+    def test_exact_binomial_matches_known_values(self):
+        self.assertAlmostEqual(self.a.exact_test(8, 10, 0.5), 0.0546875, places=7)           # P(X>=8 | n=10, p=0.5)
+        self.assertAlmostEqual(self.a.exact_test(2, 10, 0.5, 'less'), 0.0546875, places=7)
+        self.assertAlmostEqual(self.a.exact_test(8, 10, 0.5, 'two'), 0.109375, places=6)
+        self.assertIsNone(self.a.exact_test(0, 0, 0.5))
+
+    def test_clopper_pearson_known_interval(self):
+        low, high = self.a.clopper_pearson(8, 10)
+        self.assertAlmostEqual(low, 0.4439, places=3)       # 8/10의 95% 정확 신뢰구간 약 0.444 ~ 0.975
+        self.assertAlmostEqual(high, 0.9748, places=3)
+        self.assertEqual(self.a.clopper_pearson(0, 10)[0], 0.0)
+        self.assertEqual(self.a.clopper_pearson(10, 10)[1], 1.0)
+
+    def test_report_without_registrations_does_not_test(self):
+        text = self.a.report(self.rows(('2026. 12. 4 오전 9:00:00', 'test-a', 's', 'visit', '', '', 'mobile')), 0.3, None, 'greater', 0.05)
+        self.assertIn('아직 없어', text)
+
+
 class CompareTest(unittest.TestCase):
     def test_summary_counts_and_reasons(self):
         summary, rows = compare.run_model(Fake(GOOD_OUTPUT), [('한국사', 'fact', MATERIAL)])
