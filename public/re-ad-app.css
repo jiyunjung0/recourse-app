@@ -333,6 +333,11 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .e-answer { width: 100%; border: 1.5px solid var(--line); border-radius: 14px; padding: 11px 12px; font: inherit; font-size: 0.92rem; line-height: 1.65; color: var(--ink); background: var(--paper); resize: vertical; }
 .e-answer:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.15); }
 .e-guide { font-size: 0.8rem; font-weight: 700; color: var(--sub); margin: 14px 0 4px; }
+/* 이 문제 빼기 */
+.dismiss { margin-top: 6px; }
+.dismiss-list { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.dismiss-list .note { flex-basis: 100%; margin: 0; }
+
 /* 서술형 AI 첨삭 */
 .e-ai-bar { margin: 10px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .e-ai-bar[hidden] { display: none; }

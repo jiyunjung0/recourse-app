@@ -1436,6 +1436,43 @@
     function questionExtras(body) {
         if (S.retry) body.appendChild(button('text-btn', '여기서 마치기', screenResult));
         else if (S.first && S.index === 0) body.appendChild(button('text-btn', '먼저 훑어보고 풀기', screenRead));
+        body.appendChild(dismissBar());
+    }
+
+    /*
+     "이 문제 빼기": 쓸모없는 문제(깨진 문장, 혼자서는 뜻을 알 수 없는 문제 등)를 만나면 이유를 골라 이 단원에서 뺀다.
+     뺀 문제는 이 기기의 단원 기록(dismissed)에 이유와 함께 남고 다음 회차부터 나오지 않는다. 서버로 보내지 않는다.
+    */
+    var DISMISS_WHY = ['문장이 깨져 있음', '혼자서는 뜻을 알 수 없음', '이 과목과 맞지 않음', '너무 단순해서 쓸모없음'];
+    function dismissBar() {
+        var bar = el('div', 'dismiss');
+        var open = button('text-btn', '이 문제 빼기', function () { open.hidden = true; list.hidden = false; });
+        var list = el('div', 'dismiss-list');
+        list.hidden = true;
+        list.appendChild(el('p', 'note', '왜 뺄까요? 고르면 이 단원에서 빠지고 이유가 기록됩니다.'));
+        DISMISS_WHY.forEach(function (why) { list.appendChild(button('btn ghost small', why, function () { dismissQuestion(why); })); });
+        list.appendChild(button('text-btn', '취소', function () { list.hidden = true; open.hidden = false; }));
+        bar.appendChild(open);
+        bar.appendChild(list);
+        return bar;
+    }
+    function dismissQuestion(why) {
+        var q = S.queue[S.index];
+        var e = findEntry(S.token);
+        if (!q || !e) return;
+        e.dismissed = (e.dismissed || []).concat([{ k: Course.questionKey(q), why: why }]).slice(-300);
+        save(e);
+        S.queue.splice(S.index, 1);
+        afterQuestion();
+    }
+    // 한 문제를 마친 뒤(맞혔든, 틀렸든, 뺐든): 다음 문제, 다시 풀기, 결과 중 하나로 간다
+    function afterQuestion() {
+        if (S.index < S.queue.length) return screenQuestion();
+        if (S.retry) return screenResult();
+        completeRound();
+        if (!S.wrong.length) return screenResult();
+        if (S.steps.indexOf('reread') >= 0) return nextStep();
+        startRetry();
     }
 
     function screenQuestion() {
@@ -1478,12 +1515,7 @@
             if (right) S.right++; else S.wrong.push(q);
         }
         S.index++;
-        if (S.index < S.queue.length) return screenQuestion();
-        if (S.retry) return screenResult();
-        completeRound();
-        if (!S.wrong.length) return screenResult();
-        if (S.steps.indexOf('reread') >= 0) return nextStep();
-        startRetry();
+        afterQuestion();
     }
 
     function startRetry() {

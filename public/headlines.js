@@ -207,7 +207,22 @@
     }
 
     // 빈칸 문제, O/X 문제, 서술형 문제 순서로 낸다
+    // 사용자가 "이 문제 빼기"로 뺀 문제는 나오지 않는다. 문제를 구분하는 키는 course.js의 questionKey와 같다
+    function questionKey(q) {
+        if (q.kind === 'essay') return 'essay|' + String(q.text).slice(0, 150);
+        if (q.kind === 'judge') return 'judge|' + String(q.text).slice(0, 150);
+        return q.answer + '|' + String(q.sentence).slice(0, 80);
+    }
     function quiz(entry) {
+        var list = allQuiz(entry);
+        var gone = entry && entry.dismissed;
+        if (!gone || !gone.length) return list;
+        var set = Object.create(null);
+        gone.forEach(function (d) { set[d.k] = true; });
+        return list.filter(function (q) { return !set[questionKey(q)]; });
+    }
+
+    function allQuiz(entry) {
         var g = entry.generated;
         // 화면에서 token을 덧붙이므로 복사해서 돌려준다
         if (g && ((g.quiz && g.quiz.length) || (g.essays && g.essays.length) || (g.judges && g.judges.length))) {
