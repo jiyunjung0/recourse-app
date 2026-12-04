@@ -7,7 +7,7 @@ import unittest
 
 from fastapi.testclient import TestClient
 
-from server import compare, evalset, generator, grader, meaning, nlp, providers, verify
+from server import compare, evalset, generator, grader, meaning, nlp, providers, verify, vision
 from server import app as server_app
 from server.app import create_app
 
@@ -618,6 +618,167 @@ class GradeApiTest(unittest.TestCase):
         self.assertTrue(client.post('/api/grade', json=body).json()['ok'])
         self.assertEqual(client.post('/api/grade', json=body).json()['error'], 'quota')
         self.assertEqual(len(fake.calls), 1)
+
+
+class Eyes:
+    """그림을 볼 수 있는 가짜 모델: see(...)가 정해진 글과 토큰 수를 돌려준다."""
+    name = 'fake-eyes'
+    service = 'fake'
+
+    def __init__(self, *outputs):
+        self.outputs, self.calls = list(outputs), []
+
+    def see(self, system, instruction, image, schema):
+        self.calls.append((system, instruction, image, schema))
+        output = self.outputs.pop(0) if len(self.outputs) > 1 else self.outputs[0]
+        if isinstance(output, Exception):
+            raise output
+        return output, {'input': 1300, 'output': 90}
+
+
+def jpeg(size=1000):
+    """JPEG처럼 시작하는 base64 글 (시험용)"""
+    import base64
+    return base64.b64encode(b'\xff\xd8\xff\xe0' + b'a' * size).decode()
+
+
+class VisionTest(unittest.TestCase):
+    REPLY = json.dumps({'items': [
+        {'kind': 'formula', 'text': 'H(X) = −Σ p(x) log p(x)'},
+        {'kind': 'chart', 'text': '가로축은 시간, 세로축은 기억 유지율이며 시간이 지날수록 낮아진다.'}]}, ensure_ascii=False)
+
+    def client(self, backend, code='secret-code', **kw):
+        app = create_app(backend=backend, access_code=code, serve_web=False, **kw)
+        self.addCleanup(app.state.worker.shutdown, wait=True)
+        return TestClient(app)
+
+    def body(self, **over):
+        return dict({'code': 'secret-code', 'page': 3, 'image': jpeg()}, **over)
+
+    def test_returns_items_and_token_counts(self):
+        eyes = Eyes(self.REPLY)
+        data = self.client(eyes).post('/api/vision', json=self.body()).json()
+        self.assertTrue(data['ok'])
+        self.assertEqual(data['page'], 3)
+        self.assertEqual([i['kind'] for i in data['items']], ['formula', 'chart'])
+        self.assertEqual(data['tokens'], {'input': 1300, 'output': 90})
+        self.assertNotIn('model', data)
+        # 쪽 그림과 정해진 지시만 간다. 원문 글은 보내지 않는다
+        self.assertEqual(len(eyes.calls), 1)
+        self.assertEqual(eyes.calls[0][2], jpeg())
+        self.assertEqual(eyes.calls[0][3], vision.SCHEMA)
+
+    def test_input_is_checked_before_the_model_is_called(self):
+        eyes = Eyes(self.REPLY)
+        client = self.client(eyes)
+        import base64
+        png = base64.b64encode(b'\x89PNG\r\n\x1a\n' + b'a' * 1000).decode()
+        for over in [{'page': 0}, {'page': '3'}, {'page': 99999}, {'image': 'abc'}, {'image': png},
+                     {'image': 'a' * 500_000}, {'image': '!' * 1000}, {'image': None}]:
+            self.assertEqual(client.post('/api/vision', json=self.body(**over)).status_code, 400, str(over)[:40])
+        self.assertEqual(eyes.calls, [])
+
+    def test_wrong_code_and_too_big_never_call_the_model(self):
+        eyes = Eyes(self.REPLY)
+        client = self.client(eyes)
+        self.assertEqual(client.post('/api/vision', json=self.body(code='x')).status_code, 401)
+        self.assertEqual(client.post('/api/vision', json=self.body(image='a' * 700_000)).status_code, 413)
+        self.assertEqual(eyes.calls, [])
+
+    def test_models_that_cannot_see_are_skipped(self):
+        data = self.client(Fake(self.REPLY)).post('/api/vision', json=self.body()).json()
+        self.assertEqual((data['ok'], data['error']), (False, 'no_vision'))
+        self.assertEqual(self.client(None).post('/api/vision', json=self.body()).json()['error'], 'no_vision')
+        # 볼 수 없는 모델이 앞에 있어도 볼 수 있는 모델이 쓰인다
+        eyes = Eyes(self.REPLY)
+        data = self.client([Fake(self.REPLY), eyes]).post('/api/vision', json=self.body()).json()
+        self.assertTrue(data['ok'])
+        self.assertEqual(len(eyes.calls), 1)
+
+    def test_model_failure_is_reported_and_next_model_is_tried(self):
+        data = self.client(Eyes('not json')).post('/api/vision', json=self.body()).json()
+        self.assertEqual((data['ok'], data['error']), (False, 'model_error'))
+        second = Eyes(self.REPLY)
+        data = self.client([Eyes(RuntimeError('x')), second]).post('/api/vision', json=self.body()).json()
+        self.assertTrue(data['ok'])
+
+    def test_daily_limit_is_separate_from_course_limit(self):
+        eyes = Eyes(self.REPLY)
+        client = self.client(eyes, code=None, open_access=True, vision_limit=2, vision_per_client=2, daily_limit=1, daily_per_client=1)
+        body = {k: v for k, v in self.body().items() if k != 'code'}
+        self.assertTrue(client.post('/api/vision', json=body).json()['ok'])
+        self.assertTrue(client.post('/api/vision', json=body).json()['ok'])
+        self.assertEqual(client.post('/api/vision', json=body).json()['error'], 'quota')
+        self.assertEqual(len(eyes.calls), 2)
+
+
+class VisionCheckTest(unittest.TestCase):
+    def test_items_are_one_line_limited_and_deduplicated(self):
+        value = {'items': [
+            {'kind': 'figure', 'text': '뉴런의 구조\n세포체와 축삭'},
+            {'kind': 'figure', 'text': '뉴런의  구조 세포체와 축삭!'},      # 같은 내용
+            {'kind': 'formula', 'text': '가' * 500},
+            {'kind': 'photo', 'text': '알 수 없는 종류'},
+            {'kind': 'table', 'text': 'ab'},                               # 너무 짧다
+            {'kind': 'table', 'text': 42},
+            'x',
+        ] + [{'kind': 'chart', 'text': f'그래프 {n}번 설명입니다'} for n in range(10)]}
+        items = vision.check(value)
+        self.assertEqual(len(items), vision.MAX_ITEMS)
+        self.assertEqual(items[0], {'kind': 'figure', 'text': '뉴런의 구조 세포체와 축삭'})
+        self.assertEqual(len(items[1]['text']), vision.MAX_TEXT)
+        self.assertTrue(all('\n' not in i['text'] and i['kind'] in vision.KINDS for i in items))
+
+    def test_nothing_to_read_is_an_empty_list_not_an_error(self):
+        result, why = vision.read_page([Eyes('{"items": []}')], 2, jpeg())
+        self.assertEqual((result['items'], why), ([], ''))
+
+    def test_parse_finds_json_inside_extra_text(self):
+        self.assertEqual(vision.parse('답: ```json\n{"items": []}\n```')['items'], [])
+        with self.assertRaises(ValueError):
+            vision.parse('없음')
+
+
+class ClaudeSeeTest(unittest.TestCase):
+    def backend(self, model):
+        calls = []
+
+        class Block:
+            type, text = 'text', '{"items": []}'
+
+        class Usage:
+            input_tokens, output_tokens = 1234, 56
+
+        class Response:
+            stop_reason, content, usage = 'end_turn', [Block()], Usage()
+
+        class Messages:
+            def create(self, **kwargs):
+                calls.append(kwargs)
+                return Response()
+
+        class Client:
+            messages = Messages()
+            beta = type('B', (), {'messages': Messages()})()
+
+        return providers.ClaudeBackend(model, 'low', client=Client()), calls
+
+    def test_request_has_image_block_and_reports_real_usage(self):
+        backend, calls = self.backend(providers.CLAUDE_DEFAULT_MODEL)
+        text, tokens = backend.see('지시', '옮겨 주세요', jpeg(), vision.SCHEMA)
+        self.assertEqual((text, tokens), ('{"items": []}', {'input': 1234, 'output': 56}))
+        sent = calls[0]
+        image, words = sent['messages'][0]['content']
+        self.assertEqual((image['type'], image['source']['media_type'], image['source']['type']), ('image', 'image/jpeg', 'base64'))
+        self.assertEqual((words['type'], sent['system']), ('text', '지시'))
+        self.assertEqual(sent['max_tokens'], providers.CLAUDE_SEE_TOKENS)
+        self.assertEqual(sent['output_config']['format']['schema'], vision.SCHEMA)
+        for banned in ('temperature', 'top_p', 'thinking', 'tool_choice'):
+            self.assertNotIn(banned, sent)
+
+    def test_gemini_and_hugging_face_backends_cannot_see(self):
+        self.assertFalse(hasattr(providers.GeminiBackend('k'), 'see'))
+        self.assertFalse(hasattr(providers.HFApiBackend('k'), 'see'))
 
 
 class CoverageTest(unittest.TestCase):

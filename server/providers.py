@@ -34,6 +34,7 @@ GEMINI_TIMEOUT = 50
 GEMINI_MAX_TOKENS = 12000     # 생각 과정에 쓰는 토큰도 여기에 들어간다 (Gemini 3·4는 생각을 끌 수 없다)
 CLAUDE_TIMEOUT = 50
 CLAUDE_MAX_TOKENS = 8000      # 생각 과정에 쓰는 토큰도 여기에 들어간다
+CLAUDE_SEE_TOKENS = 1500      # 쪽 그림 하나를 글로 옮기는 답의 길이 (항목 6개 x 200자 + 생각)
 HF_MAX_TOKENS = 6000
 
 # 거절됐을 때 서버가 다른 모델로 이어서 답하는 설정(fallbacks)을 받는 모델
@@ -107,14 +108,36 @@ class ClaudeBackend:
             'model': self.name, 'max_tokens': CLAUDE_MAX_TOKENS, 'system': system,
             'messages': [m for m in messages if m['role'] != 'system'], 'output_config': output,
         }
+        response = self._create(request)
+        # 길이 제한에 걸려 끊긴 답은 generator.parse_json이 끝까지 쓰인 항목만 건진다
+        return ''.join(block.text for block in response.content if block.type == 'text')
+
+    def _create(self, request):
         if self.name in FALLBACK_MODELS:
             response = self.client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks='default', **request)
         else:
             response = self.client.messages.create(**request)
         if response.stop_reason == 'refusal':
             raise ProviderError('refusal')
-        # 길이 제한에 걸려 끊긴 답은 generator.parse_json이 끝까지 쓰인 항목만 건진다
-        return ''.join(block.text for block in response.content if block.type == 'text')
+        return response
+
+    def see(self, system, instruction, image, schema):
+        """
+        그림(base64 JPEG) 한 장을 보고 schema 모양의 JSON 글로 답한다. (글, {'input': 입력 토큰, 'output': 출력 토큰})
+        토큰 수는 API가 알려 준 값이다.
+        """
+        output = {'format': {'type': 'json_schema', 'schema': schema}}
+        if self.effort:
+            output['effort'] = self.effort
+        content = [{'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': image}},
+                   {'type': 'text', 'text': instruction}]
+        response = self._create({
+            'model': self.name, 'max_tokens': CLAUDE_SEE_TOKENS, 'system': system,
+            'messages': [{'role': 'user', 'content': content}], 'output_config': output,
+        })
+        usage = getattr(response, 'usage', None)
+        tokens = {'input': int(getattr(usage, 'input_tokens', 0) or 0), 'output': int(getattr(usage, 'output_tokens', 0) or 0)}
+        return ''.join(block.text for block in response.content if block.type == 'text'), tokens
 
 
 class HFApiBackend:

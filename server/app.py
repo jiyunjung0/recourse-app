@@ -2,6 +2,8 @@
 리코스 FastAPI 서버
   GET  /api/health      서버와 모델 상태
   POST /api/generate    읽을거리와 빈칸 문제 만들기
+  POST /api/grade       서술형 답 첨삭
+  POST /api/vision      PDF 한 쪽의 그림·표·수식을 글로 옮기기 (쪽 그림 한 장, 사용자가 누를 때만)
   GET  /api/jobs/{id}   작업 상태와 결과 (계속 켜 두는 서버에서만)
   그 밖의 주소            웹앱(public 폴더)
 
@@ -39,11 +41,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import generator, grader, nlp, providers, verify
+from . import generator, grader, nlp, providers, verify, vision
 
 MIN_MATERIAL = 20
 MAX_MATERIAL = 12_000     # 글자. 웹앱(public/app.js)의 MAX_TEXT와 같다
 MAX_BODY = 80_000        # 바이트. 12,000자 한글은 약 36,000바이트
+MAX_VISION_BODY = 600_000    # 바이트. 쪽 그림 한 장(JPEG를 base64로 쓴 것)
+VISION_PER_MINUTE = 30   # 쪽 그림을 읽는 요청 수 (한 사용자, 코드 없이 열 때)
 MIN_CODE = 8
 RATE_LIMIT = 20          # 60초 동안 받는 생성 작업 수 (서버 전체)
 FAIL_LIMIT = 20          # 60초 동안 틀린 접근 코드가 이만큼이면 잠시 모두 막는다
@@ -237,7 +241,8 @@ class FreshFiles(StaticFiles):
 
 
 def create_app(backend=None, access_code=None, origins=None, serve_web=True,
-               open_access=False, serverless=False, daily_limit=400, daily_per_client=40, trust_proxy=False):
+               open_access=False, serverless=False, daily_limit=400, daily_per_client=40, trust_proxy=False,
+               vision_limit=300, vision_per_client=40):
     """
     backend: complete(messages)->str 를 가진 객체나 그 목록. 없으면 Kiwi만 쓴다.
     open_access: 접근 코드 없이 AI를 쓴다. serverless: 한 번의 요청으로 결과를 돌려준다.
@@ -261,8 +266,11 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
     # API는 대기 시간이 정해져 있다. Colab에서 직접 돌리는 모델은 몇 분이 걸려도 기다린다
     budget = TIME_BUDGET if models and all(getattr(m, 'service', None) for m in models) else None
     quota = Quota(OPEN_PER_MINUTE, daily_per_client, daily_limit) if open_access else None
+    # 쪽 그림은 한 쪽마다 한 번 부르므로 코스 만들기와 따로 센다 (그림 입력이 글보다 비싸다)
+    seeing_quota = Quota(VISION_PER_MINUTE, vision_per_client, vision_limit) if open_access else None
 
     accepted, failed, grading = Window(RATE_LIMIT), Window(FAIL_LIMIT), Window(RATE_LIMIT)
+    seeing = Window(VISION_PER_MINUTE)
     jobs, jobs_lock = {}, threading.Lock()
     running = threading.BoundedSemaphore(MAX_WAITING)
     sequence = itertools.count()      # 접수 순번 (Windows에서는 시각이 같게 찍힐 수 있다)
@@ -315,21 +323,21 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
                            'services': [m.service for m in models if getattr(m, 'service', None)],
                            'needs_code': bool(access_code)})
 
-    async def read_limited(request):
+    async def read_limited(request, limit):
         """길이 정보가 없거나 틀려도, 정한 크기를 넘으면 읽기를 멈춘다."""
         chunks, size = [], 0
         async for chunk in request.stream():
             size += len(chunk)
-            if size > MAX_BODY:
+            if size > limit:
                 return None
             chunks.append(chunk)
         return b''.join(chunks)
 
-    async def read_body(request):
+    async def read_body(request, limit=MAX_BODY):
         """요청 본문 확인(출처, 크기, JSON, 접근 코드). (본문, None) 또는 (None, 거절 응답)"""
         if quota and other_site(request):
             return None, reply(403, {'ok': False, 'error': 'bad_origin'})
-        raw = await read_limited(request)
+        raw = await read_limited(request, limit)
         if raw is None:
             return None, reply(413, {'ok': False, 'error': 'too_large'})
         try:
@@ -426,6 +434,39 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
             running.release()
         if not result:
             return reply(200, {'ok': False, 'error': 'model_error'})
+        return reply(200, {'ok': True, **result})
+
+    @app.post('/api/vision')
+    async def see(request: Request):
+        """PDF 한 쪽의 그림·그래프·표·수식을 글로 옮긴다 (vision.py). 그림은 저장하지 않는다. 쓰인 토큰 수를 알려 준다."""
+        body, refused = await read_body(request, MAX_VISION_BODY)
+        if refused:
+            return refused
+        given = vision.clean_input(body.get('page'), body.get('image'))
+        if not given:
+            return reply(400, {'ok': False, 'error': 'bad_input'})
+        if not any(hasattr(m, 'see') for m in models):
+            return reply(200, {'ok': False, 'error': 'no_vision'})
+        client = client_of(request)
+        if seeing_quota:
+            if seeing_quota.too_fast(client):
+                return reply(429, {'ok': False, 'error': 'rate_limited'})
+        elif seeing.full():
+            return reply(429, {'ok': False, 'error': 'rate_limited'})
+        if seeing_quota and not seeing_quota.take(client):
+            return reply(200, {'ok': False, 'error': 'quota'})
+        seeing.add()
+        if not running.acquire(blocking=False):
+            return reply(429, {'ok': False, 'error': 'busy'})
+        try:
+            result, why = await run_in_threadpool(vision.read_page, models, *given)
+        except Exception as error:
+            log.error('그림 읽기 실패: %s', type(error).__name__)
+            return reply(500, {'ok': False, 'error': 'server_error'})
+        finally:
+            running.release()
+        if not result:
+            return reply(200, {'ok': False, 'error': why})
         return reply(200, {'ok': True, **result})
 
     @app.get('/api/jobs/{job_id}')

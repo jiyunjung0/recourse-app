@@ -43,3 +43,62 @@ test('슬라이드의 ➢ ‒ 같은 글머리표로 시작하는 줄은 앞 줄
         assert.equal(text, `Interfaces we use every day include\n${glyph} Command line and menus`, glyph);
     }
 });
+
+// ---- 그림·수식 읽기 (AI): 대상 쪽 찾기, 쪽 입력, 비용 추정, 입력칸에 넣을 줄
+globalThis.window = globalThis;
+await import('../public/headlines.js');
+
+test('수식 줄이 있거나 글이 거의 없는 쪽을 그림·수식 읽기 후보로 찾는다', () => {
+    const pages = [
+        '엔트로피는 불확실성의 정도를 나타내는 양이다. 정보량이 클수록 값이 커지고, 확률이 고를수록 값이 가장 커진다. 이 값은 평균 정보량과 같다.',      // 글만 있는 쪽
+        '정보량\nH(X) = - Σ p(x) log p(x)\n불확실성을 숫자로 나타낸다는 뜻이다.',            // 수식 줄이 있는 쪽
+        '그림 3',                                                                           // 글이 거의 없는 쪽
+        '',
+    ];
+    const found = P.visualPages(pages, 1, 4);
+    assert.deepEqual(found.map((f) => f.n), [2, 3, 4]);
+    assert.equal(found[0].why, 'formula');
+    assert.equal(found[1].why, 'sparse');
+    // 범위 밖의 쪽은 보지 않는다
+    assert.deepEqual(P.visualPages(pages, 3, 3).map((f) => f.n), [3]);
+});
+
+test('직접 적은 쪽 번호는 범위 안의 것만, 겹치지 않게 받는다', () => {
+    assert.deepEqual(P.parsePages('5, 8-9 8', 20), [5, 8, 9]);
+    assert.deepEqual(P.parsePages('9-7, 0, 99, 가', 20), [7, 8, 9]);
+    assert.deepEqual(P.parsePages('', 20), []);
+    assert.deepEqual(P.parsePages('1-9999', 20).length, 20);
+});
+
+test('예상 토큰과 요금은 쪽 수에 비례하고 한 번에 읽는 쪽 수에는 한도가 있다', () => {
+    const one = P.seeEstimate(1), fifteen = P.seeEstimate(P.MAX_SEE);
+    assert.equal(fifteen.tokens, one.tokens * P.MAX_SEE);
+    assert.ok(one.usd > 0 && fifteen.usd < 0.05, String(fifteen.usd));      // 15쪽을 읽어도 몇 센트 이하라는 추정
+    assert.equal(P.seeEstimate(0).tokens, 0);
+    assert.equal(P.MAX_SEE, 15);
+});
+
+test('AI가 옮긴 줄에는 종류 머리말을 붙이고 영어 자료에는 영어 머리말을 쓴다', () => {
+    assert.deepEqual(P.seeLines([{ kind: 'formula', text: 'E = mc²' }, { kind: 'chart', text: '시간이 지날수록 낮아진다.' }, { kind: 'table', text: 'Name and age' }]),
+        ['Formula: E = mc²', '그래프: 시간이 지날수록 낮아진다.', 'Table: Name and age']);
+    assert.deepEqual(P.seeLines(null), []);
+});
+
+test('옮긴 줄은 그 쪽의 글 뒤에 붙고, 글이 없던 쪽도 들어간다', () => {
+    const pages = ['정보량은 불확실성을 줄이는 정도이다.', '', '표지'];
+    const text = P.textOf(pages, 1, 3, { 1: ['수식: H = log n'], 2: ['그림: 뉴런의 구조'] });
+    assert.equal(text, '[1쪽]\n정보량은 불확실성을 줄이는 정도이다.\n수식: H = log n\n[2쪽]\n그림: 뉴런의 구조\n[3쪽]\n표지');
+    // 옮긴 줄이 없으면 이전과 같다
+    assert.equal(P.textOf(['가나다라마바사 아자차카타파하.'], 1, 1), '가나다라마바사 아자차카타파하.');
+    assert.equal(P.textOf(['가나다라마바사 아자차카타파하.'], 1, 1, {}), '가나다라마바사 아자차카타파하.');
+});
+
+test('PDF를 닫으면 문서 핸들을 놓고, 닫힌 뒤에는 쪽을 그리지 않는다', async () => {
+    let destroyed = 0;
+    const result = { task: { destroy: () => { destroyed++; } }, doc: {} };
+    P.close(result);
+    P.close(result);
+    P.close(null);
+    assert.equal(destroyed, 1);
+    await assert.rejects(P.renderPage(result, 1), (e) => e.code === 'closed');
+});

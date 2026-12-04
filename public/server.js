@@ -138,5 +138,26 @@
         });
     }
 
-    window.RecourseServer = { base: base, setBase: setBase, normalize: normalize, health: health, generate: generate, grade: grade };
+    /*
+     그림·수식 읽기: PDF 한 쪽의 그림(JPEG, base64)을 보내 그림·그래프·표·수식을 글로 옮긴 것을 받는다. 쓴 토큰 수도 온다.
+     결과: { data: { page, items, tokens } } / { stop, code } 멈추고 안내 / { reason, code } 이 쪽을 읽지 못함
+    */
+    var SEE_TIMEOUT = 60000;
+    function see(payload) {
+        return request('/api/vision', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+        }, SEE_TIMEOUT).then(function (r) {
+            return r.json().then(function (j) {
+                if (r.status === 200 && j.ok && Array.isArray(j.items)) return { data: j };
+                if (STOP[j.error]) return { stop: STOP[j.error], code: j.error };
+                if (j.error === 'quota') return { stop: '오늘 그림 읽기 한도를 모두 썼습니다.', code: 'quota' };
+                if (j.error === 'no_vision') return { stop: '연결한 서버에서는 그림을 읽을 수 없습니다.', code: 'no_vision' };
+                return { reason: 'AI가 이 쪽을 읽지 못했습니다', code: j.error || '' };
+            });
+        }).catch(function () {
+            return { reason: '서버의 응답을 받지 못했습니다', code: 'network' };
+        });
+    }
+
+    window.RecourseServer = { base: base, setBase: setBase, normalize: normalize, health: health, generate: generate, grade: grade, see: see };
 })();

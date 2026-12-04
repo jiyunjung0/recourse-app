@@ -1737,7 +1737,7 @@
         var to = Math.max(from, Math.min(n, parseInt($('pdfTo').value, 10) || from));
         $('pdfFrom').value = from;
         $('pdfTo').value = to;
-        var text = PdfImport.textOf($('pdfGlue').checked ? pdf.glued : pdf.pages, from, to);
+        var text = PdfImport.textOf($('pdfGlue').checked ? pdf.glued : pdf.pages, from, to, pdf.vision);
         if (!text) { $('pdfStatus').textContent = '선택한 쪽에는 글자가 없습니다.'; return; }
         textArea.value = text;
         inserted = textArea.value;
@@ -1747,7 +1747,123 @@
         if (text.length > MAX_TEXT) message += ' ' + MAX_TEXT.toLocaleString() + '자를 넘으므로 줄여야 합니다.';
         if (pdf.total > PdfImport.MAX_PAGES) message += ' 앞의 ' + PdfImport.MAX_PAGES + '쪽까지만 읽었습니다.';
         $('pdfStatus').textContent = message;
+        drawSee();
     }
+
+    /*
+     그림·수식 읽기. 서버에 Claude가 연결되어 있고, 이 범위에 글만으로는 부족해 보이는 쪽(수식 줄이 빠졌거나 글이 거의 없는 쪽)이 있을 때
+     고를 수 있게 한다. 누를 때만 선택한 쪽의 그림을 보낸다. 옮긴 글은 "그림:", "수식:" 같은 머리말을 붙여 입력칸에 넣는다.
+    */
+    var seeBusy = false, seeStop = false;
+    function seeAvailable() { return !!(serverState && serverState.backend === 'ai' && serverState.services.indexOf('Anthropic') >= 0); }
+    function seeRange() {
+        var n = pdf.pages.length;
+        var from = Math.max(1, Math.min(n, parseInt($('pdfFrom').value, 10) || 1));
+        return { from: from, to: Math.max(from, Math.min(n, parseInt($('pdfTo').value, 10) || from)) };
+    }
+    function seePicked() {
+        var list = Array.prototype.slice.call($('pdfSeePages').querySelectorAll('input:checked')).map(function (b) { return +b.value; });
+        var range = seeRange();
+        PdfImport.parsePages($('pdfSeeExtra').value, pdf.pages.length).forEach(function (n) { if (n >= range.from && n <= range.to && list.indexOf(n) < 0) list.push(n); });
+        return list.sort(function (a, b) { return a - b; });
+    }
+    function drawSeeCost() {
+        var count = Math.min(seePicked().length, PdfImport.MAX_SEE);
+        var est = PdfImport.seeEstimate(count);
+        $('pdfSeeCost').textContent = count
+            ? '선택한 ' + count + '쪽 · 예상 약 ' + est.tokens.toLocaleString() + '토큰 (요금 약 $' + (est.usd < 0.01 ? est.usd.toFixed(4) : est.usd.toFixed(3)) + '). 추정치이며, 실제로 쓴 토큰 수는 읽은 뒤에 알려 드립니다.'
+            : '읽을 쪽을 고르면 예상 사용량이 나옵니다.';
+        $('pdfSeeGo').disabled = !count || seeBusy;
+    }
+    function drawSee() {
+        var box = $('pdfSee');
+        if (!pdf || !pdf.doc || !seeAvailable()) { box.hidden = true; return; }
+        var range = seeRange();
+        var found = PdfImport.visualPages(pdf.pages, range.from, range.to);
+        var list = $('pdfSeePages');
+        list.innerHTML = '';
+        var checked = 0;
+        found.forEach(function (c) {
+            var done = !!pdf.vision[c.n];
+            var label = el('label', 'see-chip');
+            var box1 = el('input');
+            box1.type = 'checkbox';
+            box1.value = c.n;
+            box1.checked = !done && checked < PdfImport.MAX_SEE;
+            if (box1.checked) checked++;
+            box1.addEventListener('change', drawSeeCost);
+            label.appendChild(box1);
+            label.appendChild(el('span', '', c.n + '쪽 · ' + (done ? '읽음' : (c.why === 'formula' ? '수식' : '그림 위주'))));
+            list.appendChild(label);
+        });
+        if (!found.length) list.appendChild(el('p', 'note', '이 범위에서 글만으로는 부족해 보이는 쪽을 찾지 못했습니다. 읽고 싶은 쪽이 있으면 아래에 직접 적을 수 있습니다.'));
+        box.hidden = false;
+        drawSeeCost();
+    }
+    $('pdfSeeExtra').addEventListener('input', drawSeeCost);
+    $('pdfSeeStop').addEventListener('click', function () { seeStop = true; $('pdfSeeStatus').textContent = '지금 읽는 쪽까지만 마치고 멈춥니다.'; });
+    $('pdfSeeGo').addEventListener('click', function () {
+        if (seeBusy || !pdf) return;
+        var code = ($('aCode').value || '').trim();
+        if (serverState && serverState.needsCode && !code) {
+            $('pdfSeeStatus').textContent = '서버를 쓰려면 접근 코드가 필요합니다. 아래 접근 코드 칸에 입력해 주세요.';
+            return;
+        }
+        var all = seePicked();
+        var pages = all.slice(0, PdfImport.MAX_SEE);
+        if (!pages.length) return;
+        var status = $('pdfSeeStatus');
+        var used = { input: 0, output: 0 }, read = 0, empty = 0, failed = 0, stopped = '';
+        seeBusy = true;
+        seeStop = false;
+        $('pdfSeeStop').hidden = false;
+        drawSeeCost();
+        function next(i) {
+            if (i >= pages.length || seeStop || stopped) return Promise.resolve();
+            var n = pages[i];
+            status.textContent = n + '쪽을 읽는 중입니다 (' + (i + 1) + ' / ' + pages.length + ')';
+            return PdfImport.renderPage(pdf, n).then(function (image) {
+                return RecourseServer.see({ code: code, page: n, image: image });
+            }).then(function (res) {
+                if (res.data) {
+                    var lines = PdfImport.seeLines(res.data.items);
+                    if (lines.length) { pdf.vision[n] = lines; read++; } else empty++;
+                    used.input += (res.data.tokens && res.data.tokens.input) || 0;
+                    used.output += (res.data.tokens && res.data.tokens.output) || 0;
+                } else if (res.stop) {
+                    stopped = res.stop;
+                } else {
+                    failed++;
+                }
+                return next(i + 1);
+            }, function () { failed++; return next(i + 1); });
+        }
+        next(0).then(function () {
+            var parts = [];
+            if (read) parts.push(read + '쪽에서 내용을 옮겼습니다');
+            if (empty) parts.push(empty + '쪽은 옮길 그림이나 수식이 없었습니다');
+            if (failed) parts.push(failed + '쪽은 읽지 못했습니다');
+            var message = parts.join(' · ') || '읽은 쪽이 없습니다';
+            message += '. 실제 사용: 입력 ' + used.input.toLocaleString() + ' · 출력 ' + used.output.toLocaleString() + '토큰.';
+            if (all.length > pages.length) message += ' 한 번에 ' + PdfImport.MAX_SEE + '쪽까지 읽어, 나머지 ' + (all.length - pages.length) + '쪽은 한 번 더 누르면 읽습니다.';
+            if (stopped) message = stopped + ' ' + message;
+            if (read) {
+                if (mayReplace()) {
+                    applyRange();
+                    message += ' 입력칸의 "그림:", "표:", "수식:" 줄이 AI가 옮긴 글입니다. 틀릴 수 있으니 원본과 비교해 고치시기 바랍니다.';
+                } else {
+                    message += ' 입력칸의 내용을 바꾸지 않았습니다. "이 범위 넣기"를 누르면 옮긴 글이 함께 들어갑니다.';
+                }
+            }
+            status.textContent = message;
+        }).catch(function () {
+            status.textContent = '그림을 읽는 중 문제가 생겼습니다.';
+        }).finally(function () {
+            seeBusy = false;
+            $('pdfSeeStop').hidden = true;
+            if (pdf) drawSee();
+        });
+    });
     $('pdfApply').addEventListener('click', function () { if (mayReplace()) applyRange(); });
     $('pdfGlue').addEventListener('change', function () {
         if (mayReplace()) applyRange();
@@ -1763,7 +1879,11 @@
         var file = input.files && input.files[0];
         input.value = '';
         if (!file || !mayReplace()) return;
+        PdfImport.close(pdf);
         pdf = null;
+        $('pdfSee').hidden = true;
+        $('pdfSeeStatus').textContent = '';
+        $('pdfSeeExtra').value = '';
         $('pdfRange').hidden = true;
         $('pdfGlueRow').hidden = true;
         $('pdfGlue').checked = false;
@@ -1799,7 +1919,10 @@
         addFrom = '';
         setUnitMode(false);
         $('addForm').reset();
+        PdfImport.close(pdf);
         pdf = null;
+        $('pdfSee').hidden = true;
+        $('pdfSeeStatus').textContent = '';
         inserted = '';
         $('pdfRange').hidden = true;
         $('pdfGlueRow').hidden = true;
@@ -1831,7 +1954,7 @@
         $('aiNote').textContent = state ? aiNote(state) : '';
         // 설정의 개인정보 안내에는 실제로 연결된 AI 서비스 이름을 적는다
         if (state && state.services.length) {
-            $('privacyText').textContent = '코스를 만들 때 입력한 내용이 AI 서비스(' + state.services.join(', ') + ')로 전송됩니다. PDF 파일 자체는 전송하지 않습니다.';
+            $('privacyText').textContent = '코스를 만들 때 입력한 내용이 AI 서비스(' + state.services.join(', ') + ')로 전송됩니다. PDF 파일 자체는 전송하지 않습니다. PDF의 그림·수식 읽기를 눌렀을 때만 고른 쪽의 화면 그림이 전송됩니다.';
         }
         $('aiOff').hidden = !!state;
         $('infoMode').textContent = !state ? '연결된 서버가 없습니다. 브라우저의 규칙 방식으로 만듭니다.'

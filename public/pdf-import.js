@@ -101,6 +101,7 @@
                 data: new Uint8Array(r[1]), cMapUrl: BASE + 'cmaps/', cMapPacked: true, isEvalSupported: false
             });
             return task.promise.then(function (doc) {
+                // 문서는 열어 둔다. 그림·수식 읽기에서 쪽을 그림으로 그릴 때 쓰고, close()로 닫는다
                 var limit = Math.min(doc.numPages, MAX_PAGES);
                 var items = [];
                 function next(n) {
@@ -113,9 +114,8 @@
                 return next(1).then(function () {
                     var pages = pagesToText(items);
                     var total = doc.numPages;
-                    task.destroy();
-                    if (!pages.join('').replace(/\s/g, '')) throw failure('no_text');
-                    return { pages: pages, glued: pagesToText(items, true), total: total };
+                    if (!pages.join('').replace(/\s/g, '')) { task.destroy(); throw failure('no_text'); }
+                    return { pages: pages, glued: pagesToText(items, true), total: total, doc: doc, task: task, vision: {} };
                 });
             });
         }).catch(function (e) {
@@ -147,9 +147,14 @@
     }
 
     // 여러 쪽이면 쪽마다 "[n쪽]" 줄을 넣는다. 슬라이드 구조를 읽고, 정답의 위치를 알려 주는 데 쓴다
-    function textOf(pages, from, to) {
-        var chosen = pages.slice(from - 1, to).map(function (text, i) { return { n: from + i, text: cleanPage(text) }; })
-            .filter(function (p) { return p.text; });
+    // extra: { 쪽 번호: [줄, ...] } 그림·수식 읽기로 얻은 줄. 그 쪽의 글 뒤에 붙인다
+    function textOf(pages, from, to, extra) {
+        var chosen = pages.slice(from - 1, to).map(function (text, i) {
+            var n = from + i, more = extra && extra[n];
+            var t = cleanPage(text);
+            if (more && more.length) t = (t ? t + '\n' : '') + more.join('\n');
+            return { n: n, text: t };
+        }).filter(function (p) { return p.text; });
         if (chosen.length < 2) return chosen.map(function (p) { return p.text; }).join('\n').trim();
         return chosen.map(function (p) { return '[' + p.n + '쪽]\n' + p.text; }).join('\n').trim();
     }
@@ -162,7 +167,88 @@
         return (at > limit * 0.5 ? cut.slice(0, at) : cut).trim();
     }
 
+    /*
+     그림·수식 읽기 (AI): 글자로 뽑히지 않는 그림·그래프·표·수식은 사용자가 고른 쪽만 그림으로 만들어 서버의 AI에게 보낸다.
+     보내는 때는 사용자가 버튼을 누를 때뿐이다. 어느 쪽이 대상인지 찾는 것과 비용 추정은 이 기기 안에서 한다.
+    */
+    var MAX_SEE = 15;               // 한 번에 읽는 쪽 수
+    var SEE_SPARSE = 40;            // 정리한 글이 이보다 적은 쪽은 그림 위주로 본다
+    var SEE_LONG_SIDE = 1280;       // 그림의 긴 변(픽셀). 수식이 읽힐 만큼, 토큰은 쪽당 1,000~1,600개 정도
+    var SEE_MAX_BASE64 = 440000;    // 서버가 받는 크기(450,000)보다 조금 작게
+    // 쪽당 추정치: 입력 약 2,800토큰(그림 + 지시), 출력 약 250토큰. 요금은 100만 토큰당 달러(기본 설정의 작은 모델 기준, 2026-11 확인).
+    // 2026-12-05 실제 호출 2번(1280x720 쪽): 입력 2,705 · 출력 41과 102. 입력은 그림 토큰이 예상보다 컸다.
+    // 어디까지나 추정이다. 실제 토큰 수는 서버가 읽은 뒤에 알려 준다
+    var SEE_COST = { input: 2800, output: 250, inputUsd: 0.10, outputUsd: 0.50 };
+    var SEE_LABEL = { figure: ['그림', 'Figure'], chart: ['그래프', 'Chart'], table: ['표', 'Table'], formula: ['수식', 'Formula'] };
+
+    function isFormulaLine(line) { return !!(globalThis.Headlines && globalThis.Headlines.isFormula && globalThis.Headlines.isFormula(line)); }
+
+    // from~to쪽 중 글만으로는 부족해 보이는 쪽: 수식으로 보이는 줄이 있거나(수식 줄은 가져올 때 빠진다), 글이 거의 없다(그림 위주)
+    function visualPages(pages, from, to) {
+        var out = [];
+        for (var n = Math.max(1, from); n <= Math.min(pages.length, to); n++) {
+            var raw = String(pages[n - 1] || '');
+            var formulas = raw.split('\n').filter(function (l) { return l.trim() && isFormulaLine(l.trim()); }).length;
+            if (formulas) out.push({ n: n, why: 'formula' });
+            else if (cleanPage(raw).replace(/\s/g, '').length < SEE_SPARSE) out.push({ n: n, why: 'sparse' });
+        }
+        return out;
+    }
+
+    // "5, 8-9" 같은 입력을 쪽 번호 목록으로 (1~total 안의 것만, 겹치지 않게, 작은 순서)
+    function parsePages(text, total) {
+        var seen = {};
+        String(text || '').split(/[,\s]+/).forEach(function (part) {
+            var m = /^(\d{1,4})(?:[-~](\d{1,4}))?$/.exec(part);
+            if (!m) return;
+            var a = parseInt(m[1], 10), b = m[2] ? parseInt(m[2], 10) : a;
+            for (var n = Math.min(a, b); n <= Math.max(a, b) && n - Math.min(a, b) < 500; n++) if (n >= 1 && n <= total) seen[n] = 1;
+        });
+        return Object.keys(seen).map(Number).sort(function (x, y) { return x - y; });
+    }
+
+    function seeEstimate(count) {
+        var input = count * SEE_COST.input, output = count * SEE_COST.output;
+        return { input: input, output: output, tokens: input + output, usd: (input * SEE_COST.inputUsd + output * SEE_COST.outputUsd) / 1e6 };
+    }
+
+    // 쪽 하나를 JPEG 그림(base64)으로 만든다
+    function renderPage(result, n) {
+        if (!result || !result.doc) return Promise.reject(failure('closed'));
+        return result.doc.getPage(n).then(function (page) {
+            var base = page.getViewport({ scale: 1 });
+            var viewport = page.getViewport({ scale: SEE_LONG_SIDE / Math.max(base.width, base.height) });
+            var canvas = document.createElement('canvas');
+            canvas.width = Math.ceil(viewport.width);
+            canvas.height = Math.ceil(viewport.height);
+            var ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            return page.render({ canvasContext: ctx, viewport: viewport }).promise.then(function () {
+                var data = '';
+                [0.72, 0.5, 0.35].some(function (q) { data = (canvas.toDataURL('image/jpeg', q).split(',')[1]) || ''; return data.length <= SEE_MAX_BASE64; });
+                canvas.width = canvas.height = 0;
+                page.cleanup();
+                if (!data || data.length > SEE_MAX_BASE64) throw failure('too_big_page');
+                return data;
+            });
+        });
+    }
+
+    // AI가 옮긴 항목 -> 입력칸에 들어갈 줄. 앞에 종류를 붙여 AI가 옮긴 줄임을 알 수 있게 한다
+    function seeLines(items) {
+        return (items || []).map(function (it) {
+            var label = (SEE_LABEL[it.kind] || SEE_LABEL.figure)[/[가-힣]/.test(it.text) ? 0 : 1];
+            return label + ': ' + it.text;
+        });
+    }
+
+    function close(result) {
+        if (result && result.task) { try { result.task.destroy(); } catch (e) { /* 이미 닫힘 */ } result.task = result.doc = null; }
+    }
+
     globalThis.PdfImport = {
-        read: read, pagesToText: pagesToText, defaultRange: defaultRange, textOf: textOf, trimTo: trimTo, MAX_PAGES: MAX_PAGES
+        read: read, close: close, pagesToText: pagesToText, defaultRange: defaultRange, textOf: textOf, trimTo: trimTo, MAX_PAGES: MAX_PAGES,
+        visualPages: visualPages, parsePages: parsePages, seeEstimate: seeEstimate, renderPage: renderPage, seeLines: seeLines, MAX_SEE: MAX_SEE
     };
 })();

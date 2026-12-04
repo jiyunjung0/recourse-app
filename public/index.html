@@ -270,6 +270,18 @@
                             <input type="number" id="pdfTo" min="1" inputmode="numeric" aria-label="끝 쪽"><span>쪽</span>
                             <button type="button" class="btn ghost small" id="pdfApply">이 범위 넣기</button>
                         </div>
+                        <div class="pdf-see" id="pdfSee" hidden>
+                            <p class="see-title">그림·수식이 있는 쪽은 AI가 읽어 글로 옮길 수 있습니다 <small>선택 사항</small></p>
+                            <p class="note">글자로 뽑히지 않는 그림·그래프·표·수식은 그냥 두면 복습 자료에서 빠집니다. 읽을 쪽을 고르고 누르면 그 쪽의 화면 그림이 AI 서비스로 전송됩니다(본문 글도 그림에 함께 보입니다). 저장하지 않습니다.</p>
+                            <div class="see-pages" id="pdfSeePages"></div>
+                            <label class="see-extra">직접 고른 쪽 <input type="text" id="pdfSeeExtra" placeholder="예: 5, 8-9" inputmode="numeric" autocomplete="off"></label>
+                            <p class="note" id="pdfSeeCost"></p>
+                            <div class="see-actions">
+                                <button type="button" class="btn ghost small" id="pdfSeeGo">AI로 읽기</button>
+                                <button type="button" class="btn ghost small" id="pdfSeeStop" hidden>멈추기</button>
+                            </div>
+                            <p class="note" id="pdfSeeStatus" role="status"></p>
+                        </div>
                         <label class="pdf-glue" id="pdfGlueRow" hidden><input type="checkbox" id="pdfGlue"><span>"안타깝 게"처럼 낱말 중간이 띄어져 있으면 켜기 (줄이 바뀐 곳의 한글을 붙입니다)</span></label>
                     </div>
                     <fieldset class="field">
@@ -336,7 +348,7 @@
                 </div>
                 <div class="info-row">
                     <h3>개인정보</h3>
-                    <p id="privacyText">코스를 만들 때 입력한 내용이 AI 서비스로 전송됩니다. PDF 파일 자체는 전송하지 않습니다.</p>
+                    <p id="privacyText">코스를 만들 때 입력한 내용이 AI 서비스로 전송됩니다. PDF 파일 자체는 전송하지 않습니다. PDF의 그림·수식 읽기를 눌렀을 때만 고른 쪽의 화면 그림이 전송됩니다.</p>
                     <p id="logMode"></p>
                 </div>
                 <div class="info-row">

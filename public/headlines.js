@@ -211,5 +211,5 @@
         return out;
     }
 
-    window.Headlines = { TYPE_NAME: TYPE_NAME, build: build, sentences: sentences, quiz: quiz, notes: notes, pageOf: pageOf, isNoise: isNoise };
+    window.Headlines = { TYPE_NAME: TYPE_NAME, build: build, sentences: sentences, quiz: quiz, notes: notes, pageOf: pageOf, isNoise: isNoise, isFormula: looksLikeFormula };
 })();
