@@ -82,6 +82,15 @@
     // 시험까지 2일 이상 남아야 새 단원의 복습 날짜를 잡을 수 있다
     function canAddUnit(it) { return !it.e.sample && it.st.examIn >= 2; }
 
+    // 이미 잡힌 복습(끝내지 않은 것)을 날짜별로 센다. 새 단원의 복습 날짜를 한가한 날로 나누는 데 쓴다 (skip: 뺄 단원의 번호)
+    function pendingLoad(skip) {
+        var load = {};
+        loadEntries().forEach(function (e) {
+            if (!e.sample && !(skip && skip[e.token])) Course.addLoad(load, e.plan, today);
+        });
+        return load;
+    }
+
     function loadItems() {
         var items = loadEntries().map(function (e) {
             return { e: e, st: Course.stateOf(e.plan, e.exam_date, today), headlines: Headlines.build(e), notes: Headlines.notes(e), quiz: Headlines.quiz(e) };
@@ -193,8 +202,12 @@
         var late = membersOf(e).filter(function (x) { return Course.stateOf(x.plan, x.exam_date, today).canReplan; });
         var what = late.length > 1 ? '"' + e.subject + '"의 놓친 단원 ' + late.length + '개' : '"' + courseTitle(e) + '"';
         if (!late.length || !confirm(what + '의 남은 복습 일정을 오늘부터 다시 짭니다. 완료한 기록은 그대로 둡니다. 진행하시겠습니까?')) return;
+        var skip = {};
+        late.forEach(function (x) { skip[x.token] = true; });
+        var load = pendingLoad(skip);
         late.forEach(function (x) {
-            x.plan = Course.replan(x.plan, x.exam_date, today);
+            x.plan = Course.replan(x.plan, x.exam_date, today, load);
+            Course.addLoad(load, x.plan, today);
             x.reruns = (x.reruns || 0) + 1;
             save(x);
         });
@@ -627,12 +640,8 @@
         var e = it.e;
         var made = el('div', 'card');
         made.appendChild(el('p', 'card-title', (Headlines.TYPE_NAME[e.type] || '') + ' · ' + questionLabel(it.quiz) + ' · ' + readingLabel(it)));
-        var how = MODE_TEXT[e.mode] || MODE_TEXT.rule;
-        if (e.mode === 'ai' && e.rejected) how += ' · 원문과 맞지 않아 원문 문장으로 바꾸거나 뺀 항목 ' + e.rejected + '개';
-        if (e.note) how += ' · ' + e.note;
-        made.appendChild(el('p', 'note', how));
-        if (e.rejectedWhy) made.appendChild(el('p', 'note', '걸러낸 이유: ' + e.rejectedWhy));
-        if (!e.sample && it.quiz.length < 15) made.appendChild(el('p', 'note', '문제를 낼 문장이 적어 ' + it.quiz.length + '문제입니다. 15문제 이상이 되려면 문장이 15개 이상 필요합니다.'));
+        made.appendChild(el('p', 'note', MODE_TEXT[e.mode] || MODE_TEXT.rule));
+        if (!e.sample && it.quiz.length < 15) made.appendChild(el('p', 'note', '문장이 적어 ' + it.quiz.length + '문제입니다.'));
         return made;
     }
 
@@ -683,11 +692,16 @@
             var changed = exam !== e.exam_date;
             var message = !subject ? '과목명 입력이 필요합니다.' : (changed || over ? validExam(exam) : '');
             if (message) { error.textContent = message; error.hidden = false; return; }
-            membersOf(e).forEach(function (entry) {
+            var members = membersOf(e);
+            var skip = {};
+            members.forEach(function (m) { skip[m.token] = true; });
+            var load = pendingLoad(skip);
+            members.forEach(function (entry) {
                 entry.subject = subject;
                 if (unitName && entry.token === e.token) entry.unit = unitName.value.trim() || entry.unit;
                 if (changed) {
-                    entry.plan = Course.reschedule(entry.plan, exam, today);
+                    entry.plan = Course.reschedule(entry.plan, exam, today, load);
+                    Course.addLoad(load, entry.plan, today);
                     entry.exam_date = exam;
                     entry.reruns = (entry.reruns || 0) + 1;
                 }
@@ -1218,7 +1232,7 @@
         var exam = examInput.value;
         box.hidden = !!validExam(exam);
         if (box.hidden) { box.innerHTML = ''; return; }
-        var plan = Course.createPlan(today, exam);
+        var plan = Course.createPlan(today, exam, pendingLoad());
         drawPlan(box, plan, '이렇게 복습합니다 · ' + plan.length + '번');
     }
     examInput.addEventListener('input', previewSchedule);
@@ -1235,7 +1249,7 @@
             li.className = i + 1 < n ? 'past' : (i + 1 === n ? 'now' : '');
         });
         if (n === 2) {
-            var plan = Course.createPlan(today, examInput.value);
+            var plan = Course.createPlan(today, examInput.value, pendingLoad());
             $('aSummary').textContent = $('aSubject').value.trim() + ' · 목표일 ' + mdw(examInput.value) + ' · '
                 + (unitTarget ? '이 단원 ' : '') + '복습 ' + plan.length + '번';
         }
@@ -1430,15 +1444,8 @@
 
     // 코스를 만들 때 무엇이 어디로 가는지 알려 준다
     function aiNote(state) {
-        if (state.backend !== 'ai') return '연결한 서버에 AI 모델이 없어 형태소 분석으로 만듭니다. 입력한 과목명과 복습 내용은 서버로 전송됩니다.';
-        var where = state.services.length ? 'AI 서비스(' + state.services.join(', ') + ')' : 'AI 서버';
-        return '입력한 과목명과 복습 내용은 ' + where + '로 전송되어 복습 정리와 문제를 만드는 데 쓰입니다. 개인정보나 외부로 보내면 안 되는 자료는 넣지 않기 바랍니다.' + googleNote(state);
-    }
-    // Gemini API 이용 조건(2026-12-01 확인): 무료 요금제의 입력과 결과는 Google이 제품 개선에 쓰고 사람이 검토할 수 있다.
-    // 18세 미만이 이용할 만한 서비스에는 쓸 수 없다
-    function googleNote(state) {
-        if (state.services.indexOf('Google') < 0) return '';
-        return ' Google의 Gemini 무료 API를 쓰는 경우, 보낸 자료와 결과를 Google이 제품 개선에 쓰며 사람이 검토할 수 있습니다. AI 생성은 만 18세 이상만 이용할 수 있습니다.';
+        if (state.backend !== 'ai') return '연결한 서버에 AI 모델이 없어 형태소 분석으로 만듭니다.';
+        return '입력한 내용은 AI 서비스로 전송되어 복습 정리와 문제를 만드는 데 쓰입니다.';
     }
     var serverReady;
 
@@ -1448,7 +1455,7 @@
         $('aiNote').textContent = state ? aiNote(state) : '';
         // 설정의 개인정보 안내에는 실제로 연결된 AI 서비스 이름을 적는다
         if (state && state.services.length) {
-            $('privacyText').textContent = '코스를 만들 때 과목명과 복습 내용이 서버를 거쳐 AI 서비스(' + state.services.join(', ') + ')로 전송됩니다. 개인정보나 밖으로 보내면 안 되는 자료는 넣지 않기 바랍니다. PDF 파일 자체는 전송하지 않습니다.' + googleNote(state);
+            $('privacyText').textContent = '코스를 만들 때 입력한 내용이 AI 서비스(' + state.services.join(', ') + ')로 전송됩니다. PDF 파일 자체는 전송하지 않습니다.';
         }
         $('aiOff').hidden = !!state;
         $('infoMode').textContent = !state ? '연결된 서버가 없습니다. 브라우저의 규칙 방식으로 만듭니다.'
@@ -1586,7 +1593,7 @@
             $('fabText').textContent = on ? '만드는 중' : '새 코스';
         }
         function say(label) { busy(true, label); }
-        drawPlan($('busyPlan'), Course.createPlan(today, exam), '복습 날짜는 먼저 잡았습니다');
+        drawPlan($('busyPlan'), Course.createPlan(today, exam, pendingLoad()), '복습 날짜는 먼저 잡았습니다');
         say('서버를 확인하는 중입니다.');
         window.scrollTo(0, 0);
 
@@ -1611,10 +1618,14 @@
                 if (!baseName) baseName = '묶음';
             }
             var reasons = [];
+            // 같은 날 복습이 몰리지 않게, 이미 잡힌 복습(큰 자료의 앞 묶음 포함)이 적은 날로 나눈다
+            var load = pendingLoad();
             var made = parts.map(function (part, i) {
+                var plan = Course.createPlan(today, exam, load);
+                Course.addLoad(load, plan, today);
                 var entry = {
                     token: ReadAd.uid(), subject: subject, type: type, material: part, exam_date: exam, created: today,
-                    plan: Course.createPlan(today, exam), memory: {}, sessions: 0, mode: 'rule'
+                    plan: plan, memory: {}, sessions: 0, mode: 'rule'
                 };
                 if (group) {
                     entry.group = group;

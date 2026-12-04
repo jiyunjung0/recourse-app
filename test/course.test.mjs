@@ -306,3 +306,86 @@ test('끝에 남는 아주 짧은 조각은 앞 묶음에 붙인다', () => {
     const parts = C.splitParts('가'.repeat(7900) + '\n' + '나'.repeat(500));
     assert.equal(parts.length, 1);
 });
+
+// ---------- 복습 날짜 분산 ----------
+const SPREAD_START = '2026-12-01';
+const offsetsOf = (plan) => plan.map((r) => C.daysBetween(SPREAD_START, r.date));
+
+test('분산: 붐비는 날이 없으면 기준 규칙과 같고, 짧은 기간(6일 미만)은 옮기지 않는다', () => {
+    for (let D = 3; D <= 45; D++) {
+        const exam = C.addDays(SPREAD_START, D);
+        assert.deepEqual(offsetsOf(C.createPlan(SPREAD_START, exam, {})), C.offsets(D), `D=${D} 빈 load`);
+        assert.deepEqual(offsetsOf(C.createPlan(SPREAD_START, exam, undefined)), C.offsets(D), `D=${D} load 없음`);
+    }
+    const crowded = {};
+    for (let d = 1; d < 6; d++) crowded[C.addDays(SPREAD_START, d)] = 9;
+    assert.deepEqual(offsetsOf(C.createPlan(SPREAD_START, C.addDays(SPREAD_START, 5), crowded)), C.offsets(5));
+});
+
+test('분산: 몰린 날을 피하되 첫 복습은 그대로, 순서는 유지, 가운데는 앞뒤 2일, 마지막은 시험 4일 전~전날', () => {
+    let seed = 7;
+    const random = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
+    for (let D = 6; D <= 45; D++) {
+        const ideal = C.offsets(D);
+        for (let trial = 0; trial < 12; trial++) {
+            const load = {};
+            for (let d = 1; d < D; d++) load[C.addDays(SPREAD_START, d)] = Math.floor(random() * 6);
+            const got = offsetsOf(C.createPlan(SPREAD_START, C.addDays(SPREAD_START, D), load));
+            const label = `D=${D} ${got} (기준 ${ideal})`;
+            assert.equal(got.length, ideal.length, label);
+            assert.equal(got[0], ideal[0], label + ' 첫 복습');
+            got.forEach((d, i) => {
+                assert.ok(d >= 1 && d <= D - 1, label + ' 범위');
+                if (i > 0) assert.ok(d > got[i - 1], label + ' 순서');
+                if (i > 0 && i < got.length - 1) assert.ok(Math.abs(d - ideal[i]) <= 2, label + ' 가운데');
+            });
+            assert.ok(got[got.length - 1] >= D - 4, label + ' 마지막');
+        }
+    }
+});
+
+test('분산: 같은 날 몰리는 곳은 한가한 날로 옮긴다', () => {
+    const exam = C.addDays(SPREAD_START, 14);
+    const load = {};
+    for (const d of [3, 6, 13]) load[C.addDays(SPREAD_START, d)] = 5;
+    const moved = offsetsOf(C.createPlan(SPREAD_START, exam, load));
+    assert.equal(moved[0], 1);
+    assert.notEqual(moved[1], 3);
+    assert.notEqual(moved[2], 6);
+    assert.ok(moved[3] >= 10 && moved[3] < 13, String(moved));
+});
+
+test('분산: 하루 한 단원씩 8일 공부하면 하루 최대와 시험 전날의 복습 수가 줄고, 공부가 끝난 뒤 빈 날도 줄어든다', () => {
+    const run = (horizon, balanced) => {
+        const exam = C.addDays(SPREAD_START, horizon), load = {}, per = {};
+        for (let d = 0; d < 8; d++) {
+            const s = C.addDays(SPREAD_START, d);
+            const plan = balanced ? C.createPlan(s, exam, load) : C.createPlan(s, exam);
+            if (balanced) C.addLoad(load, plan);
+            plan.forEach((r) => { const k = C.daysBetween(SPREAD_START, r.date); per[k] = (per[k] || 0) + 1; });
+        }
+        const days = Array.from({ length: horizon - 1 }, (_, i) => per[i + 1] || 0);
+        return { max: Math.max(...days), eve: days[days.length - 1], empty: days.slice(8).filter((x) => x === 0).length };
+    };
+    for (const [horizon, maxAfter, eveAfter] of [[14, 4, 3], [21, 3, 2]]) {
+        const before = run(horizon, false), after = run(horizon, true);
+        assert.deepEqual([before.max, before.eve], [8, 8], `D=${horizon} 분산 전`);
+        assert.ok(after.max <= maxAfter && after.eve <= eveAfter, `D=${horizon} 분산 후 ${JSON.stringify(after)}`);
+        assert.ok(after.empty < before.empty || before.empty === 0, `D=${horizon} 빈 날 ${before.empty} -> ${after.empty}`);
+    }
+});
+
+test('분산: 다시 짜기와 목표일 바꾸기도 붐비는 날을 피하고 규칙(순서, 시험 전날까지)을 지킨다', () => {
+    const exam = C.addDays(SPREAD_START, 20), today = C.addDays(SPREAD_START, 6);
+    const plan = C.createPlan(SPREAD_START, exam).map((r) => ({ ...r }));
+    const load = {};
+    for (let d = 7; d < 20; d++) load[C.addDays(SPREAD_START, d)] = d % 3 === 0 ? 6 : 1;
+    for (const fn of [() => C.replan(plan, exam, today, load), () => C.reschedule(plan, exam, today, load)]) {
+        const next = fn().filter((r) => !r.doneOn);
+        assert.ok(next.length >= 2);
+        next.forEach((r, i) => {
+            assert.ok(r.date >= today && r.date < exam, r.date);
+            if (i > 0) assert.ok(r.date > next[i - 1].date);
+        });
+    }
+});

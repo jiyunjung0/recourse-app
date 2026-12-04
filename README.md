@@ -33,7 +33,7 @@ python -m uvicorn server.app:create_app_from_env --factory --port 8788
 python -m unittest server.test_server
 ```
 ```powershell
-node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/backup.test.mjs test/headlines.test.mjs test/scenario.test.mjs test/slides.test.mjs test/reviewpack.test.mjs
+node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/backup.test.mjs test/headlines.test.mjs test/scenario.test.mjs test/slides.test.mjs test/reviewpack.test.mjs test/noise.test.mjs
 ```
 - 깨끗한 새 환경(새 가상환경)에서 위 설치와 실행을 처음부터 해 보지는 않았다.
 
@@ -74,6 +74,7 @@ node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/back
 | 빈칸 | 원문 문장에서 정답 낱말을 가린다. 한 문장에서 2개까지 | 아래 "원문 확인"의 정답 규칙 |
 
 - 문제는 서술형을 합쳐 단원당 20개까지, 15개보다 적으면 Kiwi 빈칸으로 채운다(문장이 모자라면 그만큼).
+- **수식과 머리말·꼬리말 줄은 문제로 내지 않는다(2026-12-04).** 수식·깨진 기호·코드·숫자만 있는 줄과, 교수·강사 이름, 학교·학과, 학기, 이메일, 강의 번호 같은 줄을 서버(`verify.is_noise`), PDF 불러오기, 브라우저 규칙(`Headlines.isNoise`)에서 같은 기준으로 뺀다. 문장으로 끝나는 줄("Professor Norman proposed …")은 둔다. 직접 쓴 줄 35개로 시험했고 파이썬과 자바스크립트의 판단이 같았다. 규칙을 사람이 만든 것이라 놓치거나 잘못 빼는 줄이 있을 수 있다.
 - 정리 문장이 3개보다 적으면 원문 문장 읽을거리를 함께 보여 준다.
 - **서술형 채점:** 답을 적거나 말해 본다 → `채점 기준 보기` → 내 답에 있는 항목에 표시 → 모두 표시했을 때만 기억한 것으로 센다. 적은 답은 저장하지 않고 AI에 보내지 않는다.
 - **틀린 부분 다시 보기:** 서술형은 빠뜨린 항목과 원문, 빈칸은 그 낱말이 있는 정리 묶음(틀린 문장 표시)과 원문. 정리에 없으면 원문 문장.
@@ -204,6 +205,7 @@ node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/back
 
 ## 복습 일정과 문제 순서
 - 남은 기간(3~45일)의 약 7%, 20%, 43% 시점과 시험 전날. 마지막 간격이 10일을 넘으면 70% 시점을 추가한다. 자체 설계값이다.
+- **날짜 분산(2026-12-04):** 복습 간격 연구는 "이 날짜가 최적"이라고 말하지 않으므로, 위 날짜는 **기준**으로 삼고 이미 잡힌 복습이 적은 날로 조금 옮긴다. 첫 복습(공부한 다음 날)은 그대로 두고, 가운데 복습은 기준에서 앞뒤 2일 안에서 순서를 지키며, 마지막 복습은 시험 4일 전부터 전날까지 중에서 고른다. 붐비지 않으면 기준 날짜 그대로이고, 기간이 6일보다 짧으면 옮기지 않는다. 하루 한 단원씩 8일 공부하는 계산에서 시험까지 14일이면 하루 최대 복습 8→4, 시험 전날 8→3이고, 21일이면 8→3, 8→2였다(공부가 끝난 뒤 빈 날 5일→1일). **제출 문안의 "시험 전날에 복습"과 달리 마지막 복습이 시험 4일 전~전날이 될 수 있다.**
 - 문제: 틀린 것 → 새 것 → 풀어 본 것. 각 묶음 안에서는 ts-fsrs 추정값이 낮은 것부터. 기본 매개변수를 쓰고 개인별 최적화는 하지 않는다.
 - 날짜는 ts-fsrs가 아니라 위의 규칙으로 정한다.
 
@@ -320,12 +322,12 @@ python tools/analyze_usage.py --sheet-id 시트주소의_긴_글자 --p0 0.3 --d
 
 ## 테스트
 ```powershell
-node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/backup.test.mjs test/headlines.test.mjs test/scenario.test.mjs test/slides.test.mjs test/reviewpack.test.mjs
+node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/backup.test.mjs test/headlines.test.mjs test/scenario.test.mjs test/slides.test.mjs test/reviewpack.test.mjs test/noise.test.mjs
 ```
 ```powershell
 python -m unittest server.test_server
 ```
-2026-12-04: 웹 90개, 서버 90개 통과. 화면은 이 컴퓨터의 휴대폰 크기 브라우저에서 눌러 확인했다(실제 휴대폰은 아직). 복습 정리와 서술형 화면은 가짜 AI 답으로 확인했다.
+2026-12-04: 웹 99개, 서버 94개 통과. 화면은 이 컴퓨터의 휴대폰 크기 브라우저에서 눌러 확인했다(실제 휴대폰은 아직). 복습 정리와 서술형 화면은 가짜 AI 답으로 확인했다.
 
 ## 아직 없는 것과 한계
 - 앱 알림, 로그인.

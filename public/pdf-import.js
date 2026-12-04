@@ -136,11 +136,13 @@
 
     // 출처와 주소 줄은 학습 내용이 아니라서 뺀다. 쪽 번호는 쪽의 끝 두 줄에 있는 숫자만 뺀다
     var SOURCE_LINE = /^(?:source\b|출처)|^(?:https?:\/\/|www\.)\S*$/i;
+    // 수식과 머리말·꼬리말(교수 이름, 학교, 학기 등) 줄은 가져오지 않는다. 화면의 규칙(headlines.js)과 같은 기준
+    function noise(line) { return !!(globalThis.Headlines && globalThis.Headlines.isNoise && globalThis.Headlines.isNoise(line)); }
     function cleanPage(text) {
         var lines = String(text || '').split('\n');
         return lines.filter(function (line, i) {
             var t = line.trim();
-            return t && !SOURCE_LINE.test(t) && !(i >= lines.length - 2 && PAGE_NUMBER.test(t));
+            return t && !SOURCE_LINE.test(t) && !(i >= lines.length - 2 && PAGE_NUMBER.test(t)) && !noise(t);
         }).join('\n');
     }
 

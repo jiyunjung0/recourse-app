@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/backup.test.mjs test/headlines.test.mjs test/scenario.test.mjs test/slides.test.mjs test/reviewpack.test.mjs"
+    "test": "node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/backup.test.mjs test/headlines.test.mjs test/scenario.test.mjs test/slides.test.mjs test/reviewpack.test.mjs test/noise.test.mjs"
   }
 }

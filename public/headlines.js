@@ -10,14 +10,55 @@
         return s.replace(/^[\s\-•·*]+/, '').replace(/^\d{1,2}[.)]\s+/, '').replace(/\s+/g, ' ').trim();
     }
 
-    // 문장 나누기: 줄바꿈, 마침표·물음표·느낌표 뒤 공백
+    // 문제로 내지 않을 줄: 수식과 깨진 기호, 머리말·꼬리말(교수 이름, 학교, 학기, 이메일, 강의 번호 등). 서버(verify.py의 is_noise)와 같은 규칙이다
+    var MATH = /[\u2200-\u22ff\u2a00-\u2aff\u27c0-\u27ef\u2980-\u29ff\u2070-\u209f\u0300-\u036f\ue000-\uf8ff]|\ud835[\udc00-\udfff]/;
+    var STRONG_META = /@|https?:\/\/|www\.|©|all rights reserved|저작권|무단\s*전재/i;
+    var FRAGMENT_META = new RegExp([
+        '^\\s*(prof(essor)?|dr|mr|ms|mrs|instructor|lecturer|ta|teaching\\s+assistant|presenter|speaker|presented\\s+by|author|by)\\b[\\s.:,]',
+        '^\\s*(교수|강사|조교|담당|발표자|작성자|지도\\s*교수)(\\s|:|：|님)',
+        '\\b(department|school|college|faculty|institute)\\s+of\\b', '\\buniversity\\b', '\\bcollege\\b', '대학교', '학과', '대학원',
+        '^\\s*(lecture|chapter|week|session|unit|slide|page|part)\\s*\\d+\\s*[:.]?\\s*$',
+        '^\\s*(spring|fall|winter|summer)\\s*,?\\s*20\\d\\d', '20\\d\\d\\s*(학년도|년)?\\s*[12]\\s*학기',
+        '\\bthank\\s+you\\b', '^\\s*questions\\s*\\??\\s*$',
+        '^\\s*(agenda|outline|references?|contents|table\\s+of\\s+contents|summary)\\s*$', '^\\s*(목차|참고\\s*문헌|질문|감사합니다)\\s*$'
+    ].join('|'), 'i');
+    var SLIDE_WORD = /^\s*(questions\s*\??|thank\s+you\s*[!.]?|agenda|outline|references?|contents|summary|목차|참고\s*문헌|질문|감사합니다)\s*$/i;
+    var COURSE_CODE = /\b[A-Z]{2,5}[\s-]?\d{3,4}\b/;
+
+    function isMetadata(line) {
+        var s = String(line).trim();
+        if (STRONG_META.test(s) || SLIDE_WORD.test(s)) return true;
+        if (s.length > 60 || /[.!?。]$|다$|요$/.test(s)) return false;
+        return FRAGMENT_META.test(s) || COURSE_CODE.test(s);
+    }
+
+    function looksLikeFormula(line) {
+        var s = String(line).trim();
+        if (MATH.test(s)) return true;
+        var compact = s.replace(/\s/g, '');
+        if (compact.length < 3) return false;
+        var words = (s.match(/[가-힣]{2,}|[A-Za-z]{3,}/g) || []).length;
+        var hangul = (s.match(/[가-힣]/g) || []).length;
+        var symbols = (s.match(/[=+*\/^_<>|\\~∑]/g) || []).length;
+        if (s.indexOf('=') >= 0 && s.length <= 90 && hangul <= 6 && words <= 4) return true;
+        var tokens = s.split(/\s+/);
+        if (tokens.length >= 4 && tokens.filter(function (t) { return t.length === 1; }).length / tokens.length >= 0.6) return true;
+        if (words === 0 && compact.length >= 6) return true;
+        return symbols / compact.length >= 0.2 && words <= 3;
+    }
+
+    function isNoise(line) { return isMetadata(line) || looksLikeFormula(line); }
+
+    // 문장 나누기: 줄바꿈, 마침표·물음표·느낌표 뒤 공백. 수식과 머리말·꼬리말 줄은 뺀다
     function sentences(text) {
-        // 오래된 iOS에서도 동작하도록 lookbehind 정규식을 쓰지 않음
-        var parts = String(text || '').replace(/([.!?。])\s+/g, '$1\n').split(/\n+/);
         var out = [];
-        parts.forEach(function (p) {
-            var c = clean(p);
-            if (c.length >= 8) out.push(c);
+        String(text || '').split('\n').forEach(function (line) {
+            if (isNoise(line)) return;
+            // 오래된 iOS에서도 동작하도록 lookbehind 정규식을 쓰지 않음
+            line.replace(/([.!?。])\s+/g, '$1\n').split(/\n+/).forEach(function (p) {
+                var c = clean(p);
+                if (c.length >= 8 && !isNoise(c)) out.push(c);
+            });
         });
         return out;
     }
@@ -168,5 +209,5 @@
         return out;
     }
 
-    window.Headlines = { TYPE_NAME: TYPE_NAME, build: build, sentences: sentences, quiz: quiz, notes: notes, pageOf: pageOf };
+    window.Headlines = { TYPE_NAME: TYPE_NAME, build: build, sentences: sentences, quiz: quiz, notes: notes, pageOf: pageOf, isNoise: isNoise };
 })();

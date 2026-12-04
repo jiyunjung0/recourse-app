@@ -32,8 +32,47 @@
         return out.sort(function (a, b) { return a - b; });
     }
 
-    function createPlan(start, exam) {
-        return offsets(daysBetween(start, exam)).map(function (d, i) {
+    /*
+     복습 날짜 분산. 위의 규칙으로 정한 날짜를 기준으로 삼되, 이미 잡힌 복습이 적은 날로 조금 옮긴다.
+     (복습 간격 연구는 "이 날짜가 최적"이라고 말하지 않는다. 같은 날에 몰리는 부담이 더 큰 문제다)
+      - 첫 복습(앞의 keep개)은 옮기지 않는다. 공부한 다음 날의 복습은 그대로 둔다.
+      - 가운데 복습은 기준에서 앞뒤 2일 안에서, 순서가 뒤바뀌지 않게 옮긴다.
+      - 마지막 복습은 시험 4일 전부터 전날까지 중에서 고른다.
+      - load: { 날짜: 그날 이미 잡힌 복습 수 }. 없거나 비어 있으면 기준 날짜 그대로다. 같으면 기준에 가까운 쪽, 그다음은 이른 쪽을 고른다.
+      - 기간이 6일보다 짧으면 옮기지 않는다.
+    */
+    var SPREAD_MIDDLE = 2, SPREAD_FINAL = 4, SPREAD_MIN_DAYS = 6;
+    function spread(days, start, D, load, keep) {
+        if (!load || D < SPREAD_MIN_DAYS || days.length <= keep) return days.slice();
+        var out = days.slice();
+        for (var i = keep; i < days.length; i++) {
+            var last = i === days.length - 1;
+            var ideal = days[i];
+            var lo = last ? Math.max(D - SPREAD_FINAL, out[i - 1] + 1) : Math.max(ideal - SPREAD_MIDDLE, out[i - 1] + 1);
+            var hi = last ? D - 1 : Math.min(ideal + SPREAD_MIDDLE, days[i + 1] - 1, D - 2);
+            if (lo > hi) { out[i] = ideal; continue; }
+            var best = null;
+            for (var d = lo; d <= hi; d++) {
+                var weight = load[addDays(start, d)] || 0;
+                var distance = Math.abs(d - ideal);
+                if (!best || weight < best.weight || (weight === best.weight && distance < best.distance)) best = { day: d, weight: weight, distance: distance };
+            }
+            out[i] = best.day;
+        }
+        return out;
+    }
+
+    // 끝내지 않은 복습을 날짜별로 센다 (from 이후의 날짜만). 새 단원의 날짜를 정할 때 load에 더해 간다
+    function addLoad(load, plan, from) {
+        plan.forEach(function (r) {
+            if (!r.doneOn && (!from || r.date >= from)) load[r.date] = (load[r.date] || 0) + 1;
+        });
+        return load;
+    }
+
+    function createPlan(start, exam, load) {
+        var D = daysBetween(start, exam);
+        return spread(offsets(D), start, D, load, 1).map(function (d, i) {
             return { id: 'r' + (i + 1), date: addDays(start, d), doneOn: null, result: null };
         });
     }
@@ -78,7 +117,7 @@
       - 오늘 이미 복습하지 않았다면 첫 회차를 오늘로 잡는다 (밀린 것을 바로 시작).
       - 남은 기간이 2일 이상이면 마지막 회차는 목표일 전날이다.
     */
-    function replan(plan, exam, today) {
+    function replan(plan, exam, today, load) {
         var done = plan.filter(function (r) { return r.doneOn; });
         var left = plan.length - done.length;
         var rest = daysBetween(today, exam);
@@ -88,6 +127,7 @@
         if (days.length > left) {
             days = left === 1 ? [days[0]] : days.slice(0, left - 1).concat(days[days.length - 1]);
         }
+        days = spread(days, today, rest, load, 1);
         var used = {};
         done.forEach(function (r) { used[r.id] = true; });
         var n = 0;
@@ -105,11 +145,12 @@
       - 끝낸 회차를 합쳐 MAX_ROUNDS를 넘지 않게 하되, 적어도 한 번(목표일 전날)은 남긴다.
     */
     var MAX_ROUNDS = 5;
-    function reschedule(plan, exam, today) {
+    function reschedule(plan, exam, today, load) {
         var done = plan.filter(function (r) { return r.doneOn; }).slice(-MAX_ROUNDS);
         var days = offsets(daysBetween(today, exam));
         var room = Math.max(1, MAX_ROUNDS - done.length);
         if (days.length > room) days = (room === 1 ? [] : days.slice(0, room - 1)).concat(days[days.length - 1]);
+        days = spread(days, today, daysBetween(today, exam), load, 1);
         var used = {};
         done.forEach(function (r) { used[r.id] = true; });
         var n = 0;
@@ -317,7 +358,7 @@
 
     globalThis.Course = {
         SESSION_LIMIT: SESSION_LIMIT, FINAL_LIMIT: FINAL_LIMIT,
-        addDays: addDays, daysBetween: daysBetween, offsets: offsets, createPlan: createPlan,
+        addDays: addDays, daysBetween: daysBetween, offsets: offsets, createPlan: createPlan, addLoad: addLoad, spread: spread,
         stateOf: stateOf, complete: complete, replan: replan, reschedule: reschedule, calendarRange: calendarRange, roundName: roundName,
         questionKey: questionKey, pickQuestions: pickQuestions, dailyCap: dailyCap, learnRoundsLeft: learnRoundsLeft, unseenOf: unseenOf, recordAnswer: recordAnswer,
         sessionSteps: sessionSteps, reviewList: reviewList, reviewBlocks: reviewBlocks, splitParts: splitParts, PART_TARGET: PART_TARGET, PART_MAX: PART_MAX

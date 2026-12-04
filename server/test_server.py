@@ -374,6 +374,39 @@ class AnalyzeUsageTest(unittest.TestCase):
         self.assertIn('아직 없어', text)
 
 
+class NoiseTest(unittest.TestCase):
+    NOISE = ['y = wx + b', 'L(θ) = −Σ y log ŷ', '∑ᵢ xᵢwᵢ', '2019 2020 2021 5.3 4.1', 'x i w j y k', '∂L/∂w = (ŷ − y) x', 'x = np.array([1, 2])',
+             'Prof. Jihoon Kim, PhD', 'Professor Donald Smith', 'Department of Design, Yonsei University', 'IXD 201 Interaction Design', 'Spring 2026',
+             'jihoon@yonsei.ac.kr', 'Lecture 3', 'Thank you!', '© 2026 All rights reserved', '교수 김지훈', '2026학년도 1학기', '연세대학교 디자인학과', 'Questions?', 'Agenda']
+    KEEP = ['표본 크기를 4배로 늘리면 표준오차는 절반으로 줄어든다.', 'Prototypes can be low-fidelity, such as paper sketches.', '1) 정의 2) 성질',
+            'Professor Norman proposed the concept of affordance.', 'The experiment at Stanford University showed a clear effect.', '이 대학교는 1948년에 세워졌다.',
+            'Interaction design is about designing interactive products.', '한계효용 = 추가로 얻는 만족의 크기', '과학 기술의 발전',
+            'Summary of the main findings shows a clear trend.', '95퍼센트 신뢰구간은 표본평균에서 표준오차의 약 1.96배를 더하고 빼서 구한다.']
+
+    def test_formulas_and_front_matter_are_noise_but_sentences_are_kept(self):
+        for line in self.NOISE:
+            self.assertTrue(verify.is_noise(line), line)
+        for line in self.KEEP:
+            self.assertFalse(verify.is_noise(line), line)
+
+    def test_split_sentences_skips_noise_lines(self):
+        text = '\n'.join(['Interaction Design Basics', 'Prof. Jihoon Kim, PhD', 'jihoon@yonsei.ac.kr', 'IXD 201', 'y = wx + b', 'L(θ) = −Σ y log ŷ',
+                          'Affordance refers to an attribute of an object that allows people to know how to use it.', 'Thank you'])
+        self.assertEqual(verify.split_sentences(text), ['Interaction Design Basics',
+                                                         'Affordance refers to an attribute of an object that allows people to know how to use it.'])
+
+    def test_english_front_matter_does_not_become_blanks(self):
+        doc = verify.split_sentences('Interaction Design\nProfessor Jihoon Kim\njihoon@yonsei.ac.kr\nIXD 201\n'
+                                     'Affordance refers to an attribute of an object that allows people to know how to use it.')
+        quiz = verify.kiwi_course(doc)['quiz']
+        self.assertTrue(quiz)
+        self.assertTrue(all('Kim' not in q['sentence'] and 'IXD' not in q['sentence'] for q in quiz), quiz)
+
+    def test_prompt_tells_the_model_to_skip_front_matter(self):
+        system = generator.build_messages(S, 'fact', '한국사')[0]['content']
+        self.assertIn('머리말과 꼬리말은 정리와 문제에 쓰지 않는다', system)
+
+
 class CompareTest(unittest.TestCase):
     def test_summary_counts_and_reasons(self):
         summary, rows = compare.run_model(Fake(GOOD_OUTPUT), [('한국사', 'fact', MATERIAL)])

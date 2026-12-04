@@ -35,15 +35,70 @@ _NUMBER = re.compile(r'\d+(?:,\d{3})*(?:\.\d+)?')
 _WORD_CHAR = re.compile(r'[0-9A-Za-z가-힣]')
 
 
+# 문제로 내지 않을 줄: 수식과 깨진 기호, 머리말·꼬리말(교수 이름, 학교, 학기, 이메일, 강의 번호 등).
+# 웹앱(public/headlines.js의 isNoise)과 같은 규칙이다.
+_MATH = re.compile('[\u2200-\u22ff\u2a00-\u2aff\u27c0-\u27ef\u2980-\u29ff\u2070-\u209f\u0300-\u036f\ue000-\uf8ff\U0001d400-\U0001d7ff]')
+_STRONG_META = re.compile(r'@|https?://|www\.|©|all rights reserved|저작권|무단\s*전재', re.I)
+_FRAGMENT_META = re.compile('|'.join([
+    r'^\s*(prof(essor)?|dr|mr|ms|mrs|instructor|lecturer|ta|teaching\s+assistant|presenter|speaker|presented\s+by|author|by)\b[\s.:,]',
+    r'^\s*(교수|강사|조교|담당|발표자|작성자|지도\s*교수)(\s|:|：|님)',
+    r'\b(department|school|college|faculty|institute)\s+of\b', r'\buniversity\b', r'\bcollege\b', '대학교', '학과', '대학원',
+    r'^\s*(lecture|chapter|week|session|unit|slide|page|part)\s*\d+\s*[:.]?\s*$',
+    r'^\s*(spring|fall|winter|summer)\s*,?\s*20\d\d', r'20\d\d\s*(학년도|년)?\s*[12]\s*학기',
+    r'\bthank\s+you\b', r'^\s*questions\s*\??\s*$',
+    r'^\s*(agenda|outline|references?|contents|table\s+of\s+contents|summary)\s*$', r'^\s*(목차|참고\s*문헌|질문|감사합니다)\s*$',
+]), re.I)
+_SLIDE_WORD = re.compile(r'^\s*(questions\s*\??|thank\s+you\s*[!.]?|agenda|outline|references?|contents|summary|목차|참고\s*문헌|질문|감사합니다)\s*$', re.I)
+_COURSE_CODE = re.compile(r'\b[A-Z]{2,5}[\s-]?\d{3,4}\b')
+_WORD = re.compile(r'[가-힣]{2,}|[A-Za-z]{3,}')
+
+
+def is_metadata(line):
+    """교수·학교·학기·이메일·강의 번호 같은 머리말과 꼬리말. 문장처럼 끝나는 긴 줄은 확실한 표시가 있을 때만 뺀다."""
+    s = line.strip()
+    if _STRONG_META.search(s) or _SLIDE_WORD.search(s):
+        return True
+    if len(s) > 60 or re.search(r'[.!?。]$|다$|요$', s):
+        return False
+    return bool(_FRAGMENT_META.search(s) or _COURSE_CODE.search(s))
+
+
+def looks_like_formula(line):
+    """수식, 깨진 기호, 코드, 숫자만 있는 줄"""
+    s = line.strip()
+    if _MATH.search(s):
+        return True
+    compact = re.sub(r'\s', '', s)
+    if len(compact) < 3:
+        return False
+    words = len(_WORD.findall(s))
+    hangul = len(re.findall(r'[가-힣]', s))
+    symbols = sum(ch in '=+*/^_<>|\\~∑' for ch in s)
+    if '=' in s and len(s) <= 90 and hangul <= 6 and words <= 4:
+        return True
+    tokens = s.split()
+    if len(tokens) >= 4 and sum(len(t) == 1 for t in tokens) / len(tokens) >= 0.6:
+        return True
+    if words == 0 and len(compact) >= 6:
+        return True
+    return symbols / len(compact) >= 0.2 and words <= 3
+
+
+def is_noise(line):
+    return is_metadata(line) or looks_like_formula(line)
+
+
 def split_sentences(text):
-    """문장 나누기. 웹앱(public/headlines.js)의 sentences와 같은 규칙이다."""
-    parts = re.sub(r'([.!?。])\s+', r'\1\n', str(text or '')).split('\n')
+    """문장 나누기. 웹앱(public/headlines.js)의 sentences와 같은 규칙이다. 수식과 머리말·꼬리말 줄은 뺀다."""
     out = []
-    for part in parts:
-        part = _LIST_NUMBER.sub('', _BULLET.sub('', part))
-        part = re.sub(r'\s+', ' ', part).strip()
-        if len(part) >= 8:
-            out.append(part)
+    for line in str(text or '').split('\n'):
+        if is_noise(line):
+            continue
+        for part in re.sub(r'([.!?。])\s+', r'\1\n', line).split('\n'):
+            part = _LIST_NUMBER.sub('', _BULLET.sub('', part))
+            part = re.sub(r'\s+', ' ', part).strip()
+            if len(part) >= 8 and not is_noise(part):
+                out.append(part)
     return out
 
 
