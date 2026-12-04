@@ -12,8 +12,8 @@
     var NEW_LIMIT = 20;                    // 한 회차에 새로 내는 문제의 최대 수
     var REVIEW_ROOM = 6;                   // 새 문제가 많아도 틀린 문제에 남겨 두는 자리
     var FINAL_LIMIT = 20;                  // 최종 복습의 문제 수
-    var DAILY_BUDGET = 80;                 // 하루에 풀 문제의 대략적인 상한. 단원이 많이 겹치는 날에만 적용한다
-    var DAILY_FREE_UNITS = 4;              // 오늘 복습할 단원이 이 수 이하면 단원마다 원래 분량(최대 20문제)을 낸다
+    var DAILY_BUDGET = 60;                 // 하루에 풀 문제의 대략적인 상한. 단원이 3개를 넘게 겹치는 날에만 적용한다
+    var DAILY_FREE_UNITS = 3;              // 오늘 복습할 단원이 이 수 이하면 단원마다 원래 분량(최대 20문제)을 낸다
     var MIN_PER_UNIT = 8;                  // 겹치는 날에도 단원마다 이만큼은 낸다 (그래서 단원이 아주 많으면 예산을 넘는다)
 
     function dayNum(s) { var p = s.split('-'); return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000); }
@@ -34,22 +34,27 @@
 
     /*
      복습 날짜 분산. 위의 규칙으로 정한 날짜를 기준으로 삼되, 이미 잡힌 복습이 적은 날로 조금 옮긴다.
-     (복습 간격 연구는 "이 날짜가 최적"이라고 말하지 않는다. 같은 날에 몰리는 부담이 더 큰 문제다)
-      - 첫 복습(앞의 keep개)은 옮기지 않는다. 공부한 다음 날의 복습은 그대로 둔다.
+     (복습 간격 연구는 "이 날짜가 최적"이라고 말하지 않는다. 같은 날에 몰리는 부담이 더 큰 문제다.
+      단원을 하루에 몰아 등록해도 복습이 모두 같은 날로 잡히지 않게 한다)
+      - 첫 복습은 공부한 다음 날부터 2일 뒤까지 중에서 고른다. 같은 날에 등록한 단원이 많으면 1~3일째로 나뉜다.
       - 가운데 복습은 기준에서 앞뒤 2일 안에서, 순서가 뒤바뀌지 않게 옮긴다.
       - 마지막 복습은 시험 4일 전부터 전날까지 중에서 고른다.
       - load: { 날짜: 그날 이미 잡힌 복습 수 }. 없거나 비어 있으면 기준 날짜 그대로다. 같으면 기준에 가까운 쪽, 그다음은 이른 쪽을 고른다.
+      - keep: 앞에서 옮기지 않을 개수(다시 짜기에서 "오늘 바로 시작"하는 회차).
       - 기간이 6일보다 짧으면 옮기지 않는다.
     */
-    var SPREAD_MIDDLE = 2, SPREAD_FINAL = 4, SPREAD_MIN_DAYS = 6;
+    var SPREAD_FIRST = 2, SPREAD_MIDDLE = 2, SPREAD_FINAL = 4, SPREAD_MIN_DAYS = 6;
     function spread(days, start, D, load, keep) {
         if (!load || D < SPREAD_MIN_DAYS || days.length <= keep) return days.slice();
         var out = days.slice();
         for (var i = keep; i < days.length; i++) {
             var last = i === days.length - 1;
             var ideal = days[i];
-            var lo = last ? Math.max(D - SPREAD_FINAL, out[i - 1] + 1) : Math.max(ideal - SPREAD_MIDDLE, out[i - 1] + 1);
-            var hi = last ? D - 1 : Math.min(ideal + SPREAD_MIDDLE, days[i + 1] - 1, D - 2);
+            var before = i ? out[i - 1] : 0;
+            var lo, hi;
+            if (last) { lo = Math.max(D - SPREAD_FINAL, before + 1); hi = D - 1; }
+            else if (i === 0) { lo = ideal; hi = Math.min(ideal + SPREAD_FIRST, days[i + 1] - 1, D - 2); }
+            else { lo = Math.max(ideal - SPREAD_MIDDLE, before + 1); hi = Math.min(ideal + SPREAD_MIDDLE, days[i + 1] - 1, D - 2); }
             if (lo > hi) { out[i] = ideal; continue; }
             var best = null;
             for (var d = lo; d <= hi; d++) {
@@ -72,7 +77,7 @@
 
     function createPlan(start, exam, load) {
         var D = daysBetween(start, exam);
-        return spread(offsets(D), start, D, load, 1).map(function (d, i) {
+        return spread(offsets(D), start, D, load, 0).map(function (d, i) {
             return { id: 'r' + (i + 1), date: addDays(start, d), doneOn: null, result: null };
         });
     }
@@ -127,7 +132,7 @@
         if (days.length > left) {
             days = left === 1 ? [days[0]] : days.slice(0, left - 1).concat(days[days.length - 1]);
         }
-        days = spread(days, today, rest, load, 1);
+        days = spread(days, today, rest, load, studiedToday ? 0 : 1);
         var used = {};
         done.forEach(function (r) { used[r.id] = true; });
         var n = 0;
@@ -150,7 +155,37 @@
         var days = offsets(daysBetween(today, exam));
         var room = Math.max(1, MAX_ROUNDS - done.length);
         if (days.length > room) days = (room === 1 ? [] : days.slice(0, room - 1)).concat(days[days.length - 1]);
-        days = spread(days, today, daysBetween(today, exam), load, 1);
+        days = spread(days, today, daysBetween(today, exam), load, 0);
+        var used = {};
+        done.forEach(function (r) { used[r.id] = true; });
+        var n = 0;
+        var fresh = days.map(function (d) {
+            do { n++; } while (used['r' + n]);
+            return { id: 'r' + n, date: addDays(today, d), doneOn: null, result: null };
+        });
+        return done.concat(fresh).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    }
+
+    /*
+     어려운 단원의 재복습: 남은 기간을 더 촘촘하게 다시 나눈다.
+      - 끝낸 회차와 결과는 그대로 둔다 (백업 형식의 회차 수 한도 때문에 전체 10회까지, 끝낸 회차는 최근 5개).
+      - 오늘부터 1·2·4·7·11·16·22일 뒤를 기준으로 하고, 마지막은 목표일 전날이다. 목표일 3일 전부터는 쓸 수 있다.
+      - 같은 날에 몰리지 않게 load가 있으면 spread로 조금 옮긴다.
+    */
+    var DENSE_POINTS = [1, 2, 4, 7, 11, 16, 22], TOTAL_LIMIT = 10, MIN_DENSE_DAYS = 3;
+    function denseOffsets(rest) {
+        var out = DENSE_POINTS.filter(function (d) { return d <= rest - 2; });
+        out.push(rest - 1);
+        return out;
+    }
+    function intensify(plan, exam, today, load) {
+        var rest = daysBetween(today, exam);
+        if (rest < MIN_DENSE_DAYS) return plan.slice();
+        var done = plan.filter(function (r) { return r.doneOn; }).slice(-MAX_ROUNDS);
+        var days = denseOffsets(rest);
+        var room = Math.max(1, TOTAL_LIMIT - done.length);
+        if (days.length > room) days = (room === 1 ? [] : days.slice(0, room - 1)).concat(days[days.length - 1]);
+        days = spread(days, today, rest, load, 0);
         var used = {};
         done.forEach(function (r) { used[r.id] = true; });
         var n = 0;
@@ -359,7 +394,7 @@
     globalThis.Course = {
         SESSION_LIMIT: SESSION_LIMIT, FINAL_LIMIT: FINAL_LIMIT,
         addDays: addDays, daysBetween: daysBetween, offsets: offsets, createPlan: createPlan, addLoad: addLoad, spread: spread,
-        stateOf: stateOf, complete: complete, replan: replan, reschedule: reschedule, calendarRange: calendarRange, roundName: roundName,
+        stateOf: stateOf, complete: complete, replan: replan, reschedule: reschedule, intensify: intensify, MIN_DENSE_DAYS: MIN_DENSE_DAYS, calendarRange: calendarRange, roundName: roundName,
         questionKey: questionKey, pickQuestions: pickQuestions, dailyCap: dailyCap, learnRoundsLeft: learnRoundsLeft, unseenOf: unseenOf, recordAnswer: recordAnswer,
         sessionSteps: sessionSteps, reviewList: reviewList, reviewBlocks: reviewBlocks, splitParts: splitParts, PART_TARGET: PART_TARGET, PART_MAX: PART_MAX
     };

@@ -122,8 +122,8 @@ test('목표일 당일에는 오늘 한 번만 남는다', () => assert.deepEqua
 const QUIZ = Array.from({ length: 30 }, (_, i) => ({ text: `${i}번 ____`, answer: `답${i}`, sentence: `${i}번 답${i}` }));
 
 test('오늘 복습할 단원이 많으면 단원당 문제 수를 줄이고, 적은 날은 줄이지 않는다', () => {
-    assert.deepEqual([1, 4].map((n) => C.dailyCap(n)), [0, 0]);
-    assert.deepEqual([5, 6, 8, 12, 40].map((n) => C.dailyCap(n)), [16, 13, 10, 8, 8]);
+    assert.deepEqual([1, 3].map((n) => C.dailyCap(n)), [0, 0]);
+    assert.deepEqual([4, 5, 6, 8, 12, 40].map((n) => C.dailyCap(n)), [15, 12, 10, 8, 8, 8]);
     const memory = C.recordAnswer({}, QUIZ[3], false, 1);
     const picked = C.pickQuestions(QUIZ, memory, true, undefined, undefined, 8);
     assert.equal(picked.length, 8);
@@ -322,7 +322,7 @@ test('분산: 붐비는 날이 없으면 기준 규칙과 같고, 짧은 기간(
     assert.deepEqual(offsetsOf(C.createPlan(SPREAD_START, C.addDays(SPREAD_START, 5), crowded)), C.offsets(5));
 });
 
-test('분산: 몰린 날을 피하되 첫 복습은 그대로, 순서는 유지, 가운데는 앞뒤 2일, 마지막은 시험 4일 전~전날', () => {
+test('분산: 몰린 날을 피하되 첫 복습은 기준에서 2일 안, 순서는 유지, 가운데는 앞뒤 2일, 마지막은 시험 4일 전~전날', () => {
     let seed = 7;
     const random = () => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
     for (let D = 6; D <= 45; D++) {
@@ -333,7 +333,7 @@ test('분산: 몰린 날을 피하되 첫 복습은 그대로, 순서는 유지,
             const got = offsetsOf(C.createPlan(SPREAD_START, C.addDays(SPREAD_START, D), load));
             const label = `D=${D} ${got} (기준 ${ideal})`;
             assert.equal(got.length, ideal.length, label);
-            assert.equal(got[0], ideal[0], label + ' 첫 복습');
+            assert.ok(got[0] >= ideal[0] && got[0] <= ideal[0] + 2, label + ' 첫 복습');
             got.forEach((d, i) => {
                 assert.ok(d >= 1 && d <= D - 1, label + ' 범위');
                 if (i > 0) assert.ok(d > got[i - 1], label + ' 순서');
@@ -388,4 +388,41 @@ test('분산: 다시 짜기와 목표일 바꾸기도 붐비는 날을 피하고
             if (i > 0) assert.ok(r.date > next[i - 1].date);
         });
     }
+});
+
+test('분산: 같은 날 단원을 여럿 등록해도 복습이 모두 같은 날로 잡히지 않는다 (첫 복습도 나뉜다)', () => {
+    for (const [units, horizon, most] of [[5, 14, 3], [8, 14, 4], [8, 21, 3], [8, 30, 3]]) {
+        const exam = C.addDays(SPREAD_START, horizon), load = {}, per = {}, first = new Set();
+        for (let u = 0; u < units; u++) {
+            const plan = C.createPlan(SPREAD_START, exam, load);
+            C.addLoad(load, plan);
+            first.add(plan[0].date);
+            plan.forEach((r) => { const k = C.daysBetween(SPREAD_START, r.date); per[k] = (per[k] || 0) + 1; });
+        }
+        assert.ok(Math.max(...Object.values(per)) <= most, `단원 ${units}개 D=${horizon} 하루 최대 ${Math.max(...Object.values(per))}`);
+        assert.ok(first.size >= 2, `첫 복습 날짜 ${first.size}종류`);
+    }
+});
+
+test('재복습: 남은 기간을 더 촘촘하게 나누고, 끝낸 회차와 마지막(시험 전날)은 지킨다', () => {
+    const exam = C.addDays(SPREAD_START, 21), today = C.addDays(SPREAD_START, 3);
+    const plan = C.createPlan(SPREAD_START, exam).map((r) => ({ ...r }));
+    const first = { ...plan[0], doneOn: C.addDays(SPREAD_START, 1), result: { n: 10, right: 4 } };
+    const before = [first, ...plan.slice(1)];
+    const next = C.intensify(before, exam, today);
+    assert.equal(next.filter((r) => r.doneOn).length, 1);
+    assert.equal(next.find((r) => r.doneOn).result.right, 4);
+    const left = next.filter((r) => !r.doneOn);
+    assert.ok(left.length > before.filter((r) => !r.doneOn).length, '남은 회차가 늘어난다');
+    assert.equal(left[left.length - 1].date, C.addDays(exam, -1));
+    assert.equal(left[0].date, C.addDays(today, 1));
+    left.forEach((r, i) => { if (i) assert.ok(r.date > left[i - 1].date); });
+    assert.ok(next.length <= 10);
+    assert.equal(new Set(next.map((r) => r.id)).size, next.length, '회차 번호가 겹치지 않는다');
+});
+
+test('재복습: 목표일이 3일보다 가까우면 그대로 둔다', () => {
+    const exam = C.addDays(SPREAD_START, 10), today = C.addDays(SPREAD_START, 8);
+    const plan = C.createPlan(SPREAD_START, exam);
+    assert.deepEqual(C.intensify(plan, exam, today), plan);
 });
