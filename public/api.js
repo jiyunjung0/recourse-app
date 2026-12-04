@@ -84,16 +84,25 @@
         return '';
     }
 
-    // 같은 세션에서 방문은 한 번만 기록
+    // 같은 세션에서 방문은 한 번만 기록한다. 화면을 누르거나 스크롤하는 등 사람의 조작이 있을 때만 센다.
+    // (채팅창의 링크 미리보기나 검색 로봇처럼 페이지만 열어 본 자동 방문이 "앱을 연 사람"에 섞이지 않게)
+    var INTERACTIONS = ['pointerdown', 'keydown', 'touchstart', 'scroll'];
     function trackVisitOnce() {
-        var s = src();
+        var s = src();      // 유입 경로는 조작이 없어도 이 기기에 기억해 둔다
         try {
             if (sessionStorage.getItem('readd_visited')) return;
-            sessionStorage.setItem('readd_visited', '1');
         } catch (e) { /* 무시 */ }
-        var ref = '';
-        try { ref = document.referrer ? new URL(document.referrer).hostname : ''; } catch (e) { /* 무시 */ }
-        track('visit', '', 'src=' + s + ';ref=' + ref + ';inapp=' + inApp());
+        var fired = false;
+        function fire() {
+            if (fired) return;
+            fired = true;
+            INTERACTIONS.forEach(function (type) { window.removeEventListener(type, fire, true); });
+            try { sessionStorage.setItem('readd_visited', '1'); } catch (e) { /* 무시 */ }
+            var ref = '';
+            try { ref = document.referrer ? new URL(document.referrer).hostname : ''; } catch (e) { /* 무시 */ }
+            track('visit', '', 'src=' + s + ';ref=' + ref + ';inapp=' + inApp());
+        }
+        INTERACTIONS.forEach(function (type) { window.addEventListener(type, fire, { capture: true, passive: true }); });
     }
 
     // 이 기기에 저장된 가입 정보 → 없으면 서버(시트)에서 토큰으로 조회

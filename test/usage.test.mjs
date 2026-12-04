@@ -25,9 +25,11 @@ const GOOD = { action: 'event', uid: 'u-12345678', session: 's1', event: 'report
 
 async function track(hostname) {
     const sent = [];
+    const listeners = [];
     const store = new Map();
     const context = {
         window: {}, location: { hostname, search: '' }, document: { referrer: '' }, navigator: { userAgent: 'Mozilla/5.0 (iPhone) Mobile' },
+        addEventListener: (type, fn) => listeners.push([type, fn]), removeEventListener: (type, fn) => { const i = listeners.findIndex((l) => l[1] === fn); if (i >= 0) listeners.splice(i, 1); },
         localStorage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
         sessionStorage: { getItem: () => null, setItem() {} },
         crypto: { randomUUID: () => 'uuid-1234-abcd' },
@@ -39,7 +41,7 @@ async function track(hostname) {
     vm.createContext(context);
     vm.runInContext(readFileSync(new URL('../public/api.js', import.meta.url), 'utf8'), context);
     await context.ReadAd.track('report_done', 'c1', 'app;round=1');
-    return { sent, ReadAd: context.ReadAd, store };
+    return { sent, listeners, ReadAd: context.ReadAd, store };
 }
 
 test('앱은 배포 주소에서는 기록을 시트로 보내고, localhost에서는 보내지 않는다', async () => {
@@ -55,6 +57,20 @@ test('앱은 배포 주소에서는 기록을 시트로 보내고, localhost에�
         assert.equal(local.ReadAd.live, false, host);
         assert.equal(local.sent.length, 0, host);
     }
+});
+test('방문은 화면을 누르거나 스크롤하는 등의 조작이 있을 때만 한 번 기록한다 (자동 미리보기는 세지 않는다)', async () => {
+    const page = await track('re-course.example.app');
+    page.sent.length = 0;
+    page.ReadAd.trackVisitOnce();
+    assert.equal(page.sent.length, 0, '열기만 한 방문은 기록하지 않는다');
+    assert.ok(page.listeners.length >= 4);
+    const fire = page.listeners[0][1];
+    fire();
+    fire();
+    await Promise.resolve();
+    assert.equal(page.sent.length, 1);
+    assert.equal(JSON.parse(page.sent[0].options.body).event, 'visit');
+    assert.equal(page.listeners.length, 0, '기록한 뒤에는 조작을 더 기다리지 않는다');
 });
 test('정상 기록은 7칸으로 저장된다', () => {
     const { ctx, rows } = load();
