@@ -100,6 +100,41 @@ def is_noise(line):
     return is_metadata(line) or looks_like_formula(line)
 
 
+# 문제로 낼 수 없는 문장 조각: 수식 줄이 빠지면서 문장이 둘로 쪼개지거나 절반만 남는다.
+#   예) "A function f is a threshold function / for some weights wi's and / (식) / threshold t"
+_TERMINATED = re.compile(r'[.!?。]["\'”’)\]]*$|(?:다|요)$')
+_LEADS_TO_FORMULA = re.compile(r'다음과 같|아래와 같|다음\s*(?:의\s*)?식|as follows|the following|given by|defined as', re.I)
+_CONT_START = re.compile(r'^(?:for|and|or|where|which|whose|with|but|of|to|by|as|than|such|because)\b')
+_DANGLING_END = re.compile(r'\b(?:and|or|the|of|to|a|an|with|for|by|in|that|which|is|are|as|than)$', re.I)
+# 정의 없이 쓰인 수식 기호(wi's, pi's, w_i, x₂). 앞뒤 식이나 그림을 봐야 뜻이 통해서 혼자 읽히는 문제가 되지 못한다
+_LOOSE_SYMBOL = re.compile('\\b[A-Za-z]i[\u2019\']s\\b|\\b[A-Za-z]_\\{?[A-Za-z0-9]|[A-Za-z][\u2080-\u209c]')
+
+
+def has_loose_symbol(text):
+    return bool(_LOOSE_SYMBOL.search(str(text)))
+
+
+def is_broken(part, after_formula, before_formula, is_title=False):
+    """
+    문장 조각인가. 소제목처럼 짧은 줄은 조각으로 보지 않는다.
+      - 영어 소문자로 시작하며 식 줄 바로 뒤에 나오거나 for·and·where 같은 이음말로 시작: 앞 문장의 뒷부분
+      - 영어로 and·of·the 같은 말에서 끝남: 앞부분만 남음
+      - 식 바로 앞에서 "다음과 같이"로 식을 이끄는 줄: 식이 빠져 뜻이 없다
+      - 마침표 없이 끝나는 5낱말(한글 12자) 이상의 줄 바로 뒤에 식 줄이 나옴: "다음과 같다"로 식을 이끄는 말인데 식이 빠짐
+    """
+    english = bool(re.match(r'[A-Za-z]', part))
+    terminated = bool(_TERMINATED.search(part))
+    if english and part[0].islower() and (after_formula or _CONT_START.match(part)):
+        return True
+    if english and not terminated and _DANGLING_END.search(part):
+        return True
+    if before_formula and _LEADS_TO_FORMULA.search(part):
+        return True
+    if before_formula and not terminated and not is_title and (len(part.split()) >= 5 or len(re.findall('[가-힣]', part)) >= 12):
+        return True
+    return False
+
+
 class SentenceList(list):
     """문장 목록. PDF의 쪽 구분이 있었으면 문장마다 몇 쪽인지(pages, 모르면 0)를 함께 가진다."""
     pages = None
@@ -111,18 +146,31 @@ def split_sentences(text):
     "[3쪽]" 줄이 있으면 문장마다 쪽 번호를 .pages에 남긴다 (AI에게 슬라이드의 쪽 구분을 알려 주려는 것).
     """
     out, pages, page, title = SentenceList(), [], 0, False
+    # 줄마다 종류를 먼저 정한다: 쪽 구분, 수식·머리말(뺄 줄), 글. 수식 줄 바로 앞뒤의 글은 문장 조각일 수 있다
+    entries = []
     for line in str(text or '').split('\n'):
+        if not line.strip():
+            continue
         mark = _PAGE_MARK.match(line.strip())
-        if mark:
-            page, title = int(mark.group(1)), True
+        entries.append(('mark', int(mark.group(1))) if mark else (('noise' if is_noise(line) else 'text'), line))
+    for k, (kind, line) in enumerate(entries):
+        if kind == 'mark':
+            page, title = line, True
             continue
-        if is_noise(line):
+        if kind == 'noise':
             continue
-        for part in re.sub(r'([.!?。])\s+', r'\1\n', line).split('\n'):
+        after = k > 0 and entries[k - 1][0] == 'noise'
+        # 다음 줄이 식이거나, 앞 문장에 이어지는 말(for, and, where…)로 시작하면 이 줄은 뒤가 잘린 문장이다
+        before = k + 1 < len(entries) and (entries[k + 1][0] == 'noise' or (
+            entries[k + 1][0] == 'text' and bool(_CONT_START.match(_BULLET.sub('', entries[k + 1][1]).strip()))))
+        parts = re.sub(r'([.!?。])\s+', r'\1\n', line).split('\n')
+        for n, part in enumerate(parts):
             part = _LIST_NUMBER.sub('', _BULLET.sub('', part))
             part = re.sub(r'\s+', ' ', part).strip()
             # 쪽의 첫 줄은 슬라이드 제목이라 짧아도 남긴다 (AI가 항목을 제목과 함께 읽게 하려는 것)
             if (len(part) >= 8 or (title and len(part) >= 3 and re.search(r'[A-Za-z가-힣]', part))) and not is_noise(part):
+                if is_broken(part, after and n == 0, before and n == len(parts) - 1, title):
+                    continue
                 out.append(part)
                 pages.append(page)
                 title = False
@@ -418,6 +466,8 @@ def check_judge(sentences, item, seen_sources):
         return None, '근거 문장이나 정답이 없음'
     if not 8 <= len(statement) <= MAX_STATEMENT_LENGTH:
         return None, '진술 길이가 맞지 않음'
+    if has_loose_symbol(statement) or has_loose_symbol(source):
+        return None, '정의 없이 쓰인 수식 기호가 있어 혼자서는 뜻이 통하지 않음'
     if refs in seen_sources:
         return None, '한 문장에서 둘 이상'
     problem, _words = check_statement(statement, sentences, [refs])
@@ -550,6 +600,8 @@ def _quiz_from(source, answer):
         return None, '정답이 너무 김'
     if '____' in source:
         return None, '원문에 빈칸 기호가 있음'
+    if has_loose_symbol(source):
+        return None, '정의 없이 쓰인 수식 기호가 있어 혼자서는 뜻이 통하지 않음'
     starts = _word_starts(source, answer)
     if not starts:
         return None, '정답이 근거 문장에 없음'

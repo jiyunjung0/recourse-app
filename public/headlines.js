@@ -50,14 +50,36 @@
     function isNoise(line) { return isMetadata(line) || looksLikeFormula(line); }
 
     // 문장 나누기: 줄바꿈, 마침표·물음표·느낌표 뒤 공백. 수식과 머리말·꼬리말 줄은 뺀다
+    // 문제로 낼 수 없는 문장 조각 (서버 verify.py의 is_broken과 같은 규칙): 수식 줄이 빠지면서 문장이 쪼개지거나 절반만 남는다
+    var TERMINATED = /[.!?。]["'”’)\]]*$|(?:다|요)$/;
+    var CONT_START = /^(?:for|and|or|where|which|whose|with|but|of|to|by|as|than|such|because)\b/;
+    var DANGLING_END = /\b(?:and|or|the|of|to|a|an|with|for|by|in|that|which|is|are|as|than)$/i;
+    var LEADS_TO_FORMULA = /다음과 같|아래와 같|다음\s*(?:의\s*)?식|as follows|the following|given by|defined as/i;
+    // 정의 없이 쓰인 수식 기호(wi's, pi's, w_i, x₂): 앞뒤 식이나 그림을 봐야 뜻이 통해서 혼자 읽히는 문제가 되지 못한다
+    var LOOSE_SYMBOL = /\b[A-Za-z]i[\u2019']s\b|\b[A-Za-z]_\{?[A-Za-z0-9]|[A-Za-z][\u2080-\u209c]/;
+    function hasLooseSymbol(text) { return LOOSE_SYMBOL.test(String(text)); }
+    function isBroken(part, afterFormula, beforeFormula) {
+        var english = /^[A-Za-z]/.test(part);
+        var terminated = TERMINATED.test(part);
+        if (english && part.charAt(0) !== part.charAt(0).toUpperCase() && (afterFormula || CONT_START.test(part))) return true;
+        if (english && !terminated && DANGLING_END.test(part)) return true;
+        if (beforeFormula && LEADS_TO_FORMULA.test(part)) return true;
+        return beforeFormula && !terminated && (part.split(/\s+/).length >= 5 || (part.match(/[가-힣]/g) || []).length >= 12);
+    }
+
     function sentences(text) {
         var out = [];
-        String(text || '').split('\n').forEach(function (line) {
+        var lines = String(text || '').split('\n').filter(function (l) { return l.trim() && !/^\[\d{1,4}쪽\]$/.test(l.trim()); });
+        lines.forEach(function (line, k) {
             if (isNoise(line)) return;
+            var after = k > 0 && isNoise(lines[k - 1]);
+            // 다음 줄이 식이거나 앞 문장에 이어지는 말(for, and, where…)로 시작하면 이 줄은 뒤가 잘린 문장이다
+            var before = k + 1 < lines.length && (isNoise(lines[k + 1]) || CONT_START.test(clean(lines[k + 1])));
             // 오래된 iOS에서도 동작하도록 lookbehind 정규식을 쓰지 않음
-            line.replace(/([.!?。])\s+/g, '$1\n').split(/\n+/).forEach(function (p) {
+            var parts = line.replace(/([.!?。])\s+/g, '$1\n').split(/\n+/);
+            parts.forEach(function (p, n) {
                 var c = clean(p);
-                if (c.length >= 8 && !isNoise(c)) out.push(c);
+                if (c.length >= 8 && !isNoise(c) && !isBroken(c, after && n === 0, before && n === parts.length - 1)) out.push(c);
             });
         });
         return out;
@@ -204,12 +226,12 @@
         // 영어 줄글은 한국어 규칙(조사, 어미) 대신 영어 규칙을 쓴다
         if (window.Slides && window.Slides.isEnglish(entry.material)) return window.Slides.englishQuiz(all, limits(all).quiz);
         var out = [];
-        spreadPick(all.filter(function (s) { return !isHeading(s); }), limits(all).quiz).forEach(function (s) {
+        spreadPick(all.filter(function (s) { return !isHeading(s) && !hasLooseSymbol(s); }), limits(all).quiz).forEach(function (s) {
             var c = cloze(s);
             if (c) out.push(c);
         });
         return out;
     }
 
-    window.Headlines = { TYPE_NAME: TYPE_NAME, build: build, sentences: sentences, quiz: quiz, notes: notes, pageOf: pageOf, isNoise: isNoise, isFormula: looksLikeFormula };
+    window.Headlines = { TYPE_NAME: TYPE_NAME, build: build, sentences: sentences, quiz: quiz, notes: notes, pageOf: pageOf, isNoise: isNoise, isFormula: looksLikeFormula, hasLooseSymbol: hasLooseSymbol };
 })();

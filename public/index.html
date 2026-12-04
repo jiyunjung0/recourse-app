@@ -230,7 +230,8 @@
 
                 <!-- 1단계: 일정이 먼저 보이게 -->
                 <div id="addStep1">
-                    <h1 class="app-h1">과목과 목표일을 정합니다</h1>
+                    <h1 class="app-h1">새 과목: 과목명과 목표일</h1>
+                    <p class="note">과목을 만든 다음 단계에서 공부한 단원의 자료를 넣습니다.</p>
                     <label class="field">
                         <span>과목명</span>
                         <input type="text" id="aSubject" maxlength="40" placeholder="예: 미시경제학">
@@ -245,6 +246,7 @@
                 <!-- 2단계: 자료 -->
                 <div id="addStep2" hidden>
                     <h1 class="app-h1" id="aTitle2">공부한 자료를 넣습니다</h1>
+                    <p class="note unit-hint" id="aUnitHint" hidden></p>
                     <p class="step-summary"><span id="aSummary"></span><button type="button" class="text-btn" id="aBack">고치기</button></p>
                     <label class="field">
                         <span>단원 이름 <small>선택</small></span>
@@ -305,7 +307,7 @@
 
                 <div class="screen-foot">
                     <p class="error" id="addError" role="alert" hidden></p>
-                    <button type="button" class="btn block" id="addNext">과목 만들기</button>
+                    <button type="button" class="btn block" id="addNext">과목 만들고 자료 넣기</button>
                     <button type="submit" class="btn block" id="addSubmit" hidden>단원 만들기</button>
                 </div>
             </form>

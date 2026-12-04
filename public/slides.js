@@ -220,7 +220,8 @@
         var seen = {};
         function wordsOf(s) { return s.match(/[A-Za-z][A-Za-z\-]{3,}/g) || []; }
         sentences.forEach(function (s) { wordsOf(s).forEach(function (w) { var k = w.toLowerCase(); seen[k] = (seen[k] || 0) + 1; }); });
-        var usable = sentences.filter(function (s) { return s.split(/\s+/).length >= 6 && !SOURCE_LINE.test(s) && !/\?$/.test(s); });
+        var loose = function (s) { return !!(window.Headlines && window.Headlines.hasLooseSymbol && window.Headlines.hasLooseSymbol(s)); };
+        var usable = sentences.filter(function (s) { return s.split(/\s+/).length >= 6 && !SOURCE_LINE.test(s) && !/\?$/.test(s) && !loose(s); });
         var count = Math.min(limit || MAX_CARDS, usable.length);
         var out = [];
         for (var part = 0; part < usable.length && out.length < count; part++) {

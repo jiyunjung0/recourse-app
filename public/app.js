@@ -1630,7 +1630,8 @@
         }
         resetAddForm();
         render();
-        openSubject(id);
+        subjectId = id;
+        openAddUnitTo(id, 'subject', true);
     }
     $('addNext').addEventListener('click', goNext);
     $('aBack').addEventListener('click', function () { setStep(1); });
@@ -1681,11 +1682,15 @@
         if (e) openAddUnitTo(groupKey(e), '');
         else if (making()) show('add');
     }
-    function openAddUnitTo(id, from) {
+    function openAddUnitTo(id, from, justCreated) {
         if (making()) return show('add');
         var sub = subjectInfo(id);
         if (!sub) return;
         resetAddForm(true);
+        // 과목을 만드는 화면과 헷갈리지 않게, 어느 과목에 넣는 단원인지 제목에 쓴다
+        $('aTitle2').textContent = '\u2018' + sub.name + '\u2019 과목에 단원 넣기';
+        $('aUnitHint').textContent = justCreated ? '과목을 만들었습니다. 이제 공부한 단원의 자료를 넣습니다. 단원은 나중에 더 넣을 수 있습니다.' : '이 과목에 공부한 단원 하나의 자료를 넣습니다.';
+        $('aUnitHint').hidden = false;
         unitTarget = id;
         addFrom = from || '';
         $('aSubject').value = sub.name;
@@ -1919,6 +1924,8 @@
         addFrom = '';
         setUnitMode(false);
         $('addForm').reset();
+        $('aTitle2').textContent = '공부한 자료를 넣습니다';
+        $('aUnitHint').hidden = true;
         PdfImport.close(pdf);
         pdf = null;
         $('pdfSee').hidden = true;

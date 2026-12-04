@@ -781,6 +781,55 @@ class ClaudeSeeTest(unittest.TestCase):
         self.assertFalse(hasattr(providers.HFApiBackend('k'), 'see'))
 
 
+class BrokenSentenceTest(unittest.TestCase):
+    """수식 줄이 빠지며 쪼개진 문장 조각, 정의 없는 기호는 문제의 재료가 되지 못한다 (2026-12-05 사용자가 본 쓸모없는 문제)."""
+    SLIDE = (
+        '[3쪽]\nLinear threshold functions\n'
+        'A Boolean function f(x) is a linear threshold function\n'
+        'for some weights wi’s and\n'
+        'f(x) = 1 iff Σ w_i x_i ≥ t\n'
+        'threshold t\n'
+        'for some weights wi’s and threshold t.\n'
+        'Perceptrons can only represent linearly separable functions.')
+
+    def test_fragments_around_a_dropped_formula_are_not_sentences(self):
+        got = list(verify.split_sentences(self.SLIDE))
+        self.assertEqual(got, ['Linear threshold functions', 'Perceptrons can only represent linearly separable functions.'])
+
+    def test_lead_in_to_a_missing_formula_is_dropped_but_complete_sentences_stay(self):
+        text = '손실 함수는 다음과 같이 정의한다\nL = Σ (y - ŷ)²\n기울기가 0이 되는 지점에서 손실은 최소가 된다.'
+        self.assertEqual(list(verify.split_sentences(text)), ['기울기가 0이 되는 지점에서 손실은 최소가 된다.'])
+
+    def test_short_titles_and_plain_bullets_are_kept(self):
+        text = '[1쪽]\nGradient descent\nIt moves the weights against the gradient of the loss.\nLearning rate controls the step size.'
+        self.assertEqual(len(verify.split_sentences(text)), 3)
+        # 식이 없으면 소문자로 시작하는 짧은 항목도 지우지 않는다
+        self.assertEqual(len(verify.split_sentences('hidden layer units compute features')), 1)
+
+    def test_sentence_cut_by_a_dangling_word_is_dropped(self):
+        self.assertEqual(list(verify.split_sentences('The model is trained on the data and')), [])
+
+    def test_loose_symbols_are_detected_without_hitting_normal_math_words(self):
+        for loose in ("If all pi's are the same, the wi's are all negative.", 'The weight w_i is updated.', 'The value x₂ is positive.'):
+            self.assertTrue(verify.has_loose_symbol(loose), loose)
+        for fine in ('Perceptrons can only represent linearly separable functions.', 'The gradient of f(x) = x is one.', 'Pi is about 3.14.'):
+            self.assertFalse(verify.has_loose_symbol(fine), fine)
+
+    def test_quiz_and_judge_from_such_a_sentence_are_rejected(self):
+        sentence = "If all pi's are the same and larger than 1/2, the wi's are all negative."
+        sentences = verify.split_sentences(sentence + '\nPerceptrons can only represent linearly separable functions.')
+        quiz, why = verify.check_quiz(sentences, {'sentence_no': 1, 'answer': 'negative'})
+        self.assertEqual(quiz, None)
+        self.assertIn('정의 없이', why)
+        judge, why = verify.check_judge(sentences, {'ref': 1, 'statement': "If all pi's are the same and larger than 1/2, the wi's are all positive.", 'truth': False}, set())
+        self.assertEqual(judge, None)
+        self.assertIn('정의 없이', why)
+
+    def test_prompt_asks_for_self_contained_core_questions(self):
+        for phrase in ('혼자 읽히고', '정의 없이 쓰인 기호', '핵심을 묻는다', '적게 낸다'):
+            self.assertIn(phrase, generator.SYSTEM)
+
+
 class CoverageTest(unittest.TestCase):
     def test_counts_sentences_and_pages_that_the_review_material_touches(self):
         text = '[1쪽]\nCognitive factors\nAttention is selective and limited.\n[2쪽]\nMemory\nWorking memory holds a few items at a time.\n[3쪽]\nForgetting\nMemory traces weaken as time passes without use.'
