@@ -9,6 +9,8 @@
 (function () {
     var MARK = /^\[(\d{1,4})쪽\]$/;      // PDF에서 불러온 글의 쪽 구분 (pdf-import.js)
     var BULLET = /^(?:[•·▪▫■□●○◦◆◇▶▷►✓✔※➢➔➤➜‒]|[-–—−*](?=\s)|\d{1,2}[.)](?=\s)|[①-⑳])\s*/;
+    // 참고문헌 줄: "70 [1] Wettig et al., QuRating: ... ICML 2024", "Evaluation 82 [1] Grattafiori et al., ..."
+    var REFERENCE = /(?:^|\s)\d{1,3}\s+\[\d{1,2}\]\s+[A-Z][\w.'-]+(?:\s+et\s+al\.?|,|\s+and\s)|\[\d{1,2}\]\s+[A-Z][\w.'-]+\s+et\s+al\b|^\s*\[\d{1,2}\]\s+[A-Z][\w.'-]+,|\barXiv\s*:?\s*\d{2}\.\d{2}/;
     var SOURCE_LINE = /^(?:source\b|figure\s*\d|table\s*\d|출처|자료\s*[:：])|https?:\/\/|\bwww\.\s*[a-z]/i;
     var PAGE_NUMBER = /^[-–—\s]*(?:p\.?\s*)?\d{1,4}(?:\s*[\/|]\s*\d{1,4})?[-–—\s]*$/i;
     var DEFINITION = /^([A-Za-z가-힣][A-Za-z가-힣0-9()\-\/’' ]{0,48}?)\s*(?:[:：]|\s[-–—]\s)\s*(.{8,})$/;
@@ -72,14 +74,15 @@
                 if (PAGE_NUMBER.test(l) && i >= block.lines.length - 2) return false;
                 // 슬라이드 번호가 제목 바로 아래처럼 쪽 가운데에 읽히기도 한다. 쪽 번호와 같은 숫자 줄은 항목이 아니다
                 if (block.page && /^\d{1,4}$/.test(l) && Number(l) === block.page) return false;
-                return !SOURCE_LINE.test(l);
+                return !SOURCE_LINE.test(l) && !REFERENCE.test(l);
             });
             if (!lines.length) return;
             var title = !BULLET.test(lines[0]) && lines[0].length <= 90 ? lines[0] : '';
             var items = [];
             lines.slice(title ? 1 : 0).forEach(function (l) {
                 if (BULLET.test(l)) items.push(l.replace(BULLET, ''));
-                else if (items.length) items[items.length - 1] += ' ' + l;      // 줄이 넘어간 항목
+                // 줄이 넘어간 항목. 영어는 소문자로 이어질 때만 같은 항목으로 본다 (대문자로 시작하는 글머리 없는 줄은 바닥글이나 그림 속 글자다)
+                else if (items.length) { if (/^[a-z0-9(,;]|^[가-힣]/.test(l)) items[items.length - 1] += ' ' + l; }
                 else items.push(l);
             });
             items = items.filter(Boolean);
@@ -121,10 +124,20 @@
         } catch (e) { return false; }
     }
 
+    // 뜻으로 읽히는 글인가: 숫자·규격만 늘어놓은 값("37B active param. (total: 671B)")이나 뒤가 잘린 글은 뜻이 아니다
+    function describes(meaning) {
+        var compact = meaning.replace(/\s/g, '');
+        var letters = (compact.match(/[A-Za-z가-힣]/g) || []).length;
+        var words = meaning.match(/[A-Za-z]{3,}|[가-힣]{2,}/g) || [];
+        if (meaning.length < 20 || words.length < 3 || letters / compact.length < 0.7) return false;
+        return !/(?:[,;:]|\b(?:but|and|or|the|of|to|with|as|than|that|which))\s*$/i.test(meaning.trim());
+    }
+
     function termOf(item) {
         var m = item.match(DEFINITION);
         if (!m) return null;
         var term = m[1].trim(), meaning = m[2].trim();
+        if (!describes(meaning)) return null;
         if (NOT_TERM.test(term) || ENDS_LIKE_SENTENCE.test(term) || term.split(/\s+/).length > 6) return null;
         if (startsWithVerb(term)) return null;       // "Provides different viewpoints: ..." 는 용어가 아니라 서술이다
         if (/^["“'‘]/.test(meaning) || /\?$/.test(meaning)) return null;   // 인용구와 질문은 뜻이 아니다
@@ -143,6 +156,9 @@
         // 같은 제목이 자료 안에서 되풀이되면(각 장의 "Research and design considerations" 등) 정답이 하나로 정해지지 않는다
         var titleCount = {};
         slidesAll.forEach(function (sl) { if (sl.title) { var k = conceptName(sl.title).toLowerCase(); titleCount[k] = (titleCount[k] || 0) + 1; } });
+        // 같은 용어가 자료에서 되풀이되면("Use case", "Key idea") 이름표일 뿐이라 정답이 하나로 정해지지 않는다
+        var termCount = {};
+        slidesAll.forEach(function (sl) { sl.items.forEach(function (item) { var f = termOf(item); if (f) { var k = f.term.toLowerCase(); termCount[k] = (termCount[k] || 0) + 1; } }); });
         slidesAll.forEach(function (slide, order) {
             var sentence = bodyOf(slide);
             function add(kind, prompt, answer) {
@@ -151,7 +167,9 @@
             var defined = 0;
             slide.items.forEach(function (item) {
                 var found = termOf(item);
-                if (found) { add('term', mask(found.meaning, found.term), found.term); defined++; }
+                // 되풀이되는 이름표는 문제로 내지 않되, 이 쪽을 개념 문제로 돌리지도 않는다
+                if (found && termCount[found.term.toLowerCase()] > 1) defined++;
+                else if (found) { add('term', mask(found.meaning, found.term), found.term); defined++; }
             });
             if (defined || !slide.title || SKIP_TITLE.test(slide.title)) return;
             var key = conceptName(slide.title).toLowerCase();
@@ -163,7 +181,7 @@
                 return;
             }
             var name = conceptName(slide.title);
-            if (name && name.split(/\s+/).length <= 4 && !SKIP_TITLE.test(name) && items.length >= 2 && items[0].length >= 30) {
+            if (name && name.split(/\s+/).length <= 4 && !SKIP_TITLE.test(name) && items.length >= 2 && items[0].length >= 30 && describes(items[0])) {
                 add('concept', mask(items.slice(0, 2).join(' · '), name), name);
             }
         });

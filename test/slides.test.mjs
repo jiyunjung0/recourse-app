@@ -170,3 +170,21 @@ test('"Idea: ..." 같은 머리말은 용어가 아니라서 정답이 되는 �
     const answers = S.allCards(text).filter((c) => c.kind === 'term').map((c) => c.answer);
     assert.deepEqual(answers, ['Self-attention']);
 });
+
+test('참고문헌 줄과 되풀이되는 이름표("Recap", "Use case")는 문제로 나오지 않는다', () => {
+    const ref = '[1] Su et al., RoFormer: Enhanced Transformer with Rotary Position Embedding, ACM Neurocomputing 2023';
+    const text = [
+        page(1, 'Architecture', '• Recap: positional encoding with sine and cosine functions in the original Transformer, to capture distance', '• Rotary Position Embedding imposes positional information better', 'LLaMA-3: Architecture ' + ref),
+        page(2, 'Training', '• Recap: the same objective as the previous model, but trained on much more data', '• Use case: generation tasks such as writing a summary of the input document', '• Use case: discriminative tasks such as classification of the input document',
+            '• Warm-up: increase the learning rate linearly during the first steps of training'),
+        page(3, 'Evaluation 82 [1] Grattafiori et al., The Llama 3 Herd of Models., arXiv:24.07', '• item one of the slide', '• item two of the slide', '• item three of the slide', '• item four of the slide'),
+    ].join('\n');
+    const cards = S.allCards(text);
+    const answers = cards.filter((c) => c.kind === 'term').map((c) => c.answer);
+    assert.deepEqual(answers, ['Warm-up']);
+    assert.ok(!cards.some((c) => /et al|arXiv/.test(c.text + c.sentence)), JSON.stringify(cards));
+});
+test('규격만 늘어놓은 값은 뜻이 아니라서 "용어: 값" 문제가 되지 못한다', () => {
+    const text = page(1, 'DeepSeek', '• Transformers with Mixture-of-Experts – 37B active param. (total: 671B)', '• Context: 128K tokens', '• Pre-trained on a large multilingual corpus of text and code', '• Kernel: a small function that runs on the accelerator and processes many elements at once');
+    assert.deepEqual(S.allCards(text).filter((c) => c.kind === 'term').map((c) => c.answer), ['Kernel']);
+});

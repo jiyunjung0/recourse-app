@@ -63,6 +63,8 @@ _FRAGMENT_META = re.compile('|'.join([
     r'^\s*(agenda|outline|references?|contents|table\s+of\s+contents|summary)\s*$', r'^\s*(목차|참고\s*문헌|질문|감사합니다)\s*$',
 ]), re.I)
 _SLIDE_WORD = re.compile(r'^\s*(questions\s*\??|thank\s+you\s*[!.]?|agenda|outline|references?|contents|summary|목차|참고\s*문헌|질문|감사합니다)\s*$', re.I)
+# 슬라이드 아래의 참고문헌 줄: "70 [1] Wettig et al., ... ICML 2024", "[1] Shazeer et al., ... arXiv:17.01" (웹앱 headlines.js의 REFERENCE와 같은 규칙)
+_REFERENCE = re.compile(r"(?:^|\s)\d{1,3}\s+\[\d{1,2}\]\s+[A-Z][\w.'-]+(?:\s+et\s+al\.?|,|\s+and\s)|\[\d{1,2}\]\s+[A-Z][\w.'-]+\s+et\s+al\b|^\s*\[\d{1,2}\]\s+[A-Z][\w.'-]+,|\barXiv\s*:?\s*\d{2}\.\d{2}")
 _COURSE_CODE = re.compile(r'\b[A-Z]{2,5}[\s-]?\d{3,4}\b')
 _WORD = re.compile(r'[가-힣]{2,}|[A-Za-z]{3,}')
 
@@ -70,7 +72,7 @@ _WORD = re.compile(r'[가-힣]{2,}|[A-Za-z]{3,}')
 def is_metadata(line):
     """교수·학교·학기·이메일·강의 번호 같은 머리말과 꼬리말. 문장처럼 끝나는 긴 줄은 확실한 표시가 있을 때만 뺀다."""
     s = line.strip()
-    if _STRONG_META.search(s) or _SLIDE_WORD.search(s):
+    if _STRONG_META.search(s) or _SLIDE_WORD.search(s) or _REFERENCE.search(s):
         return True
     if len(s) > 60 or re.search(r'[.!?。]$|다$|요$', s):
         return False

@@ -148,7 +148,7 @@ body[data-view="today"] .app-main, body[data-view="materials"] .app-main { paddi
 .day.now .day-name { color: var(--accent); font-weight: 800; }
 .day.now .day-num { background: var(--pastel); color: var(--on); font-weight: 800; }
 .day-mark { display: flex; align-items: center; justify-content: center; gap: 3px; height: 14px; }
-.day-mark i { width: 5px; height: 5px; border-radius: 50%; background: var(--mid); }
+.day-mark i { width: 7px; height: 7px; border-radius: 50%; background: var(--mid); }
 .day-mark b { font-size: 0.62rem; font-weight: 800; color: var(--ink); }
 
 /* ---------- 진행 막대 ---------- */
@@ -166,6 +166,7 @@ body[data-view="today"] .app-main, body[data-view="materials"] .app-main { paddi
 .cc-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .cc-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .cc-name h2 { font-size: 1.12rem; font-weight: 800; line-height: 1.35; }
+.cc-unit { margin: 2px 0 10px; font-size: 0.82rem; color: var(--sub); }
 .cc-tag { flex: none; font-size: 0.68rem; font-weight: 700; color: var(--sub); background: var(--soft); border-radius: 999px; padding: 2px 8px; }
 .cc-dday { flex: none; font-size: 0.78rem; font-weight: 800; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 3px 10px; }
 .course-svg { display: block; width: 100%; height: auto; margin: 10px 0 4px; }
@@ -204,7 +205,11 @@ body[data-view="today"] .app-main, body[data-view="materials"] .app-main { paddi
 
 /* ---------- 일정: 달력 ---------- */
 .calendar { background: var(--card); border-radius: 22px; box-shadow: var(--shadow-sm); padding: 14px 8px 12px; }
-.cal-title { text-align: center; font-size: 1.02rem; font-weight: 800; margin-bottom: 8px; }
+.cal-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.cal-title { flex: 1; text-align: center; font-size: 1.02rem; font-weight: 800; }
+.cal-step { flex: none; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; background: none; border: 0; border-radius: 50%; font-size: 1.6rem; line-height: 1; color: var(--accent); }
+.cal-step:active { background: var(--soft); }
+.cal-blank { min-height: 56px; }
 .cal-week, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); }
 .cal-week span { text-align: center; font-size: 0.7rem; font-weight: 700; color: var(--sub); padding: 2px 0 6px; }
 .cal-grid { row-gap: 2px; }
@@ -214,12 +219,14 @@ body[data-view="today"] .app-main, body[data-view="materials"] .app-main { paddi
 .cal-month { grid-column: 1 / -1; padding: 10px 6px 4px; font-size: 0.82rem; font-weight: 800; color: var(--accent); }
 .cal-day.month-first .cal-num { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 4px; }
 .cal-day.past .cal-num { color: var(--sub); font-weight: 500; opacity: 0.75; }
-.cal-day.has .cal-num { background: var(--accent-soft); color: var(--accent); font-weight: 800; }
 .cal-day.exam .cal-num { box-shadow: inset 0 0 0 2px var(--ink); }
 .cal-day.today .cal-num { background: var(--pastel); color: var(--on); font-weight: 800; }
 .cal-marks { display: flex; align-items: center; justify-content: center; gap: 3px; height: 8px; }
+.cal-marks i.plan { width: 8px; height: 8px; }
 .cal-marks i, .cal-legend i { display: block; width: 7px; height: 7px; border-radius: 50%; }
-.cal-marks i.plan, .cal-legend i.plan { background: var(--mid); }
+.cal-marks i.plan, .cal-legend i.plan { background: var(--sc, var(--mid)); }
+.cal-marks i.miss { border-color: var(--sc, var(--warn-ink)); }
+.cal-marks i.ok { border-color: var(--sc, var(--ok)); }
 .cal-marks i.ok, .cal-legend i.ok { width: 6px; height: 9px; border-radius: 0; border: solid var(--ok); border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); }
 .cal-marks i.miss, .cal-legend i.miss { width: 8px; height: 8px; border: 1.5px dashed var(--warn-ink); }
 .cal-goal { min-height: 11px; font-size: 0.6rem; font-weight: 800; line-height: 11px; }
@@ -232,11 +239,14 @@ body[data-view="today"] .app-main, body[data-view="materials"] .app-main { paddi
 .day-list { list-style: none; display: grid; gap: 8px; }
 .day-empty { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow-sm); padding: 14px 16px; font-size: 0.88rem; color: var(--sub); }
 .agenda-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; text-align: left; background: var(--card); border: 0; border-radius: 15px; box-shadow: var(--shadow-sm); padding: 10px 16px; font-size: 0.9rem; font-weight: 700; }
-.agenda-item::before { content: ''; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--mid); }
-.agenda-item.ok::before { background: var(--ok); }
+.agenda-item::before { content: ''; flex: none; width: 11px; height: 11px; border-radius: 50%; background: var(--sc, var(--mid)); }
+.agenda-text { flex: 1; min-width: 0; }
+.agenda-text strong { display: block; font-weight: 800; }
+.agenda-sub { display: block; margin-top: 2px; font-size: 0.8rem; font-weight: 500; color: var(--sub); }
+.agenda-item.ok::before { opacity: 0.45; }
 .agenda-item.miss { color: var(--warn-ink); }
-.agenda-item.miss::before { background: none; border: 1.5px dashed var(--warn-ink); }
-.agenda-item.exam::before { border-radius: 2px; background: var(--ink); }
+.agenda-item.miss::before { background: none; border: 2px dashed var(--sc, var(--warn-ink)); }
+.agenda-item.exam::before { border-radius: 3px; }
 
 .timeline { list-style: none; border-left: 2px solid var(--line); margin: 4px 0 4px 6px; padding-left: 14px; font-size: 0.9rem; }
 .timeline li { position: relative; padding: 5px 0; color: var(--sub); white-space: pre-wrap; }
@@ -377,6 +387,11 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .group-label.with-ico .ico { width: 24px; height: 24px; border-radius: 7px; }
 .group-label.with-ico .ico svg { width: 14px; height: 14px; }
 .unit-list.in-folder { margin-left: 14px; border-left: 3px solid var(--pastel); }
+/* 묶음으로 나뉜 단원: 단원 머리글 아래에 묶음 줄을 들여 쓴다 */
+.unit-group > * + * { border-top: 1px solid var(--line); }
+.ug-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: var(--soft); }
+.ug-parts .row { padding-left: 32px; }
+.ug-parts > * + * { border-top: 1px solid var(--line); }
 
 /* 이 문제 빼기 */
 .dismiss { margin-top: 6px; }
@@ -445,6 +460,7 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .seg input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .seg label { min-width: 0; }
 .seg span { display: flex; align-items: center; justify-content: center; text-align: center; min-height: 50px; height: 100%; padding: 6px 8px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--card); font-weight: 600; font-size: 0.92rem; }
+.p-dot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%; margin-right: 7px; }
 .seg input:checked + span { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 800; }
 .seg input:focus-visible + span { outline: 3px solid rgba(var(--accent-rgb), 0.4); outline-offset: 2px; }
 

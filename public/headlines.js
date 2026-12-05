@@ -25,9 +25,12 @@
     var SLIDE_WORD = /^\s*(questions\s*\??|thank\s+you\s*[!.]?|agenda|outline|references?|contents|summary|목차|참고\s*문헌|질문|감사합니다)\s*$/i;
     var COURSE_CODE = /\b[A-Z]{2,5}[\s-]?\d{3,4}\b/;
 
+    // 슬라이드 아래의 참고문헌 줄: "70 [1] Wettig et al., ... ICML 2024", "[1] Shazeer et al., ... arXiv:17.01". 서버 verify.py의 _REFERENCE와 같은 규칙이다
+    var REFERENCE = /(?:^|\s)\d{1,3}\s+\[\d{1,2}\]\s+[A-Z][\w.'-]+(?:\s+et\s+al\.?|,|\s+and\s)|\[\d{1,2}\]\s+[A-Z][\w.'-]+\s+et\s+al\b|^\s*\[\d{1,2}\]\s+[A-Z][\w.'-]+,|\barXiv\s*:?\s*\d{2}\.\d{2}/;
+
     function isMetadata(line) {
         var s = String(line).trim();
-        if (STRONG_META.test(s) || SLIDE_WORD.test(s)) return true;
+        if (STRONG_META.test(s) || SLIDE_WORD.test(s) || REFERENCE.test(s)) return true;
         if (s.length > 60 || /[.!?。]$|다$|요$/.test(s)) return false;
         return FRAGMENT_META.test(s) || COURSE_CODE.test(s);
     }

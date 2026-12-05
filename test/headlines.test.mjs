@@ -51,3 +51,8 @@ test('제목을 "Idea:" 머리말만 붙여 되풀이한 줄은 문제 문장이
 test('깨진 글자(�, 줄 끝의 □)는 문장에서 지운다', () => {
     assert.deepEqual(H.sentences('Training uses one forward pass for the tokens □'), ['Training uses one forward pass for the tokens']);
 });
+
+test('참고문헌 줄은 문장에서 빠진다', () => {
+    const text = 'Rotary embeddings rotate the query and key vectors with a rotation matrix.\n70 [1] Wettig et al., QuRating: Selecting High-Quality Data, ICML 2024\n[1] Shazeer et al., Outrageously Large Neural Networks, arXiv:17.01\nLLaMA-3: Architecture [1] Su et al., RoFormer: Enhanced Transformer, ACM Neurocomputing 2023';
+    assert.deepEqual(H.sentences(text), ['Rotary embeddings rotate the query and key vectors with a rotation matrix.']);
+});

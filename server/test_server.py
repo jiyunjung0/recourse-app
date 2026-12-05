@@ -1821,6 +1821,15 @@ class PdfJunkTest(unittest.TestCase):
         self.assertEqual(list(verify.split_sentences('Training uses \ufffdone forward pass for the tokens.')),
                          ['Training uses one forward pass for the tokens.'])
 
+    def test_reference_lines_are_not_sentences(self):
+        text = ('Rotary embeddings rotate the query and key vectors with a rotation matrix.\n'
+                '70 [1] Wettig et al., QuRating: Selecting High-Quality Data, ICML 2024\n'
+                '[1] Shazeer et al., Outrageously Large Neural Networks, arXiv:17.01\n'
+                'LLaMA-3: Architecture [1] Su et al., RoFormer: Enhanced Transformer, ACM Neurocomputing 2023')
+        self.assertEqual(list(verify.split_sentences(text)), ['Rotary embeddings rotate the query and key vectors with a rotation matrix.'])
+        # 본문 속에서 사람 이름을 말하는 문장은 그대로 둔다
+        self.assertTrue(any('introduced the Transformer' in s for s in verify.split_sentences('Vaswani et al. introduced the Transformer in 2017 for translation.')))
+
     def test_label_words_are_not_cloze_answers(self):
         for word in ('Idea', 'Goal', 'Problem'):
             sentence = word + ': Add temporal information to the word embedding vectors'

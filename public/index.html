@@ -95,14 +95,14 @@
             </div>
             <div id="scheduleBody">
             <div class="calendar">
+                <div class="cal-nav">
+                    <button type="button" class="cal-step" id="calPrev" aria-label="이전 달">‹</button>
+                    <h2 class="cal-title" id="calTitle" aria-live="polite"></h2>
+                    <button type="button" class="cal-step" id="calNext" aria-label="다음 달">›</button>
+                </div>
                 <div class="cal-week" aria-hidden="true"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
                 <div class="cal-grid" id="calGrid"></div>
-                <ul class="cal-legend">
-                    <li><i class="plan"></i>복습</li>
-                    <li><i class="ok"></i>완료</li>
-                    <li><i class="miss"></i>놓침</li>
-                    <li><b>목표</b>목표일</li>
-                </ul>
+                <ul class="cal-legend" id="calLegend"></ul>
             </div>
             <div class="day-head">
                 <h2 class="group-label" id="dayTitle" aria-live="polite"></h2>
@@ -157,8 +157,16 @@
             <div id="pSetup">
                 <div class="card" id="pStats" hidden></div>
                 <fieldset class="field">
-                    <legend>영역</legend>
+                    <legend>과목</legend>
                     <div class="seg" id="pArea"></div>
+                </fieldset>
+                <fieldset class="field" id="pUnitField" hidden>
+                    <legend>단원</legend>
+                    <div class="seg" id="pUnit"></div>
+                </fieldset>
+                <fieldset class="field" id="pKindField" hidden>
+                    <legend>문제 유형 (여러 개 고를 수 있습니다)</legend>
+                    <div class="seg" id="pKind"></div>
                 </fieldset>
                 <fieldset class="field">
                     <legend>분량</legend>
