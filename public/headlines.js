@@ -233,7 +233,7 @@
             }).concat((g.judges || []).map(function (j) {
                 return { kind: 'judge', text: j.text, truth: j.truth, answer: j.truth ? 'O' : 'X', sentence: j.sentence };
             })).concat((g.essays || []).map(function (e) {
-                return { kind: 'essay', type: e.type, text: e.question, answer: '', sentence: '', items: e.items };
+                return { kind: 'essay', type: e.type, text: e.question, answer: '', sentence: '', items: e.items, model: e.answer || null };
             }));
         }
         if (slidesOf(entry.material)) return window.Slides.cards(entry.material);

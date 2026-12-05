@@ -579,6 +579,47 @@ class EssayCountTest(unittest.TestCase):
         self.assertEqual(server_app.run_model(fake, short, 'concept', '딥러닝')[2], 1)
 
 
+class EssayAnswerTest(unittest.TestCase):
+    """서술형 모범 답안: 근거 문장과 맞는 것만 남기고, 어긋나면 없앤다(채점 항목은 그대로 남는다)."""
+    S = EssayRetryTest.SENTENCES
+    GOOD = '학습률이 너무 크면 손실이 진동하거나 발산하고, 너무 작으면 수렴이 매우 느려진다. 그래서 적당한 크기가 필요하다.'
+
+    def essay(self, answer):
+        return {'type': 'explain', 'question': EssayRetryTest.QUESTION, 'items': EssayRetryTest.CLEAN, 'answer': answer}
+
+    def run_one(self, answer):
+        return verify.check_essays(self.S, [self.essay(answer)], 5)[0][0]
+
+    def test_a_supported_answer_is_kept_with_its_sources(self):
+        out = self.run_one({'text': self.GOOD, 'refs': [1, 2]})
+        self.assertEqual(out['answer']['text'], self.GOOD)
+        self.assertEqual(out['answer']['sources'], [self.S[0], self.S[1]])
+
+    def test_an_answer_that_disagrees_with_its_sources_is_dropped_but_the_essay_stays(self):
+        for bad in [{'text': '학습률이 너무 크면 손실이 3배로 줄고, 너무 작으면 수렴이 매우 느려진다.', 'refs': [1, 2]},     # 원문에 없는 숫자
+                    {'text': '학습률이 너무 크면 손실이 진동하거나 발산하지 않고 안정된다. 그래서 크게 잡는 것이 좋다.', 'refs': [1]},   # 부정이 바뀜
+                    {'text': self.GOOD, 'refs': []}, {'text': '짧다', 'refs': [1]}, {'text': 'x' * 400, 'refs': [1]}, None, '문자열']:
+            out = self.run_one(bad)
+            self.assertNotIn('answer', out, bad)
+            self.assertEqual(len(out['items']), 4)
+
+    def test_the_prompt_and_schema_ask_for_it(self):
+        self.assertIn('answer: 모범 답안', generator.SYSTEM)
+        self.assertIn('answer', providers.SCHEMA['properties']['essays']['items']['properties'])
+
+
+class SampleTest(unittest.TestCase):
+    """public/sample-data.js 는 tools/build_sample.py 가 원문 확인을 통과시켜 만든 파일이다. 손으로 고쳤거나 낡았으면 알린다."""
+
+    def test_sample_file_is_up_to_date_and_every_item_passes_verification(self):
+        import subprocess
+        import sys
+        from pathlib import Path
+        tool = Path(__file__).resolve().parent.parent / 'tools' / 'build_sample.py'
+        done = subprocess.run([sys.executable, str(tool), '--check'], capture_output=True, env=dict(__import__('os').environ, PYTHONUTF8='1'))
+        self.assertEqual(done.returncode, 0, (done.stdout + done.stderr).decode('utf-8', 'replace'))
+
+
 class ProviderBroken:
     name = 'broken'
 

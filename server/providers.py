@@ -61,7 +61,7 @@ SCHEMA = _object({
     'notes': _array_of({'title': _TEXT, 'kind': {'type': 'string', 'enum': ['list', 'compare', 'cause', 'steps']},
                         'summary': _object({'text': _TEXT, 'refs': _REFS}), 'points': _NOTE_POINTS}),
     'essays': _array_of({'type': {'type': 'string', 'enum': ['explain', 'compare', 'argument', 'process']},
-                         'question': _TEXT, 'items': _POINTS}),
+                         'question': _TEXT, 'items': _POINTS, 'answer': _object({'text': _TEXT, 'refs': _REFS})}),
     'quizzes': _array_of({'sentence_no': {'type': 'integer'}, 'answer': _TEXT}),
     'judges': _array_of({'ref': {'type': 'integer'}, 'statement': _TEXT, 'truth': {'type': 'boolean'}}),
 })

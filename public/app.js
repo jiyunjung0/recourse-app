@@ -1382,6 +1382,21 @@
             return box;
         });
         check.appendChild(ul);
+        if (q.model && q.model.text) {
+            var model = el('div', 'e-model');
+            model.appendChild(el('p', 'e-model-h', '모범 답안'));
+            model.appendChild(el('p', 'e-model-t', q.model.text));
+            var modelSrc = sourceLines(q.model.sources || [], material);
+            modelSrc.hidden = true;
+            var modelSee = button('text-btn', '근거 원문 보기', function () {
+                modelSrc.hidden = !modelSrc.hidden;
+                modelSee.setAttribute('aria-expanded', String(!modelSrc.hidden));
+            });
+            modelSee.setAttribute('aria-expanded', 'false');
+            model.appendChild(modelSee);
+            model.appendChild(modelSrc);
+            check.appendChild(model);
+        }
         card.appendChild(check);
 
         // AI 첨삭 결과를 채점 기준 위에 올린다. 표시는 직접 바꿀 수 있다
@@ -1445,6 +1460,41 @@
      O/X 판단 문제: 진술이 원문과 맞는지 고르면 바로 채점하고, 맞는 내용(원문 문장)을 보여 준다.
      onPick(맞혔는가)는 고른 뒤 한 번 불린다.
     */
+    /*
+     두 글을 낱말 단위로 비교해 다른 낱말에 표시한다(가장 긴 공통 부분열). 끝의 마침표와 쉼표는 같은 낱말로 본다.
+     바뀐 낱말이 많으면(다른 말로 풀어 쓴 글이면) 표시하지 않는다. 돌려주는 값: { left, right } 또는 null
+    */
+    function diffWords(a, b) {
+        function words(t) { return t.split(/\s+/).filter(Boolean); }
+        function key(t) { return t.replace(/[.,]+$/, ''); }
+        var x = words(a), y = words(b), m = x.length, n = y.length, dp = [], i, j;
+        for (i = 0; i <= m; i++) dp.push(new Array(n + 1).fill(0));
+        for (i = m - 1; i >= 0; i--) {
+            for (j = n - 1; j >= 0; j--) dp[i][j] = key(x[i]) === key(y[j]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+        }
+        var left = [], right = [];
+        i = 0; j = 0;
+        while (i < m && j < n) {
+            if (key(x[i]) === key(y[j])) { left.push([x[i++], false]); right.push([y[j++], false]); }
+            else if (dp[i + 1][j] >= dp[i][j + 1]) left.push([x[i++], true]);
+            else right.push([y[j++], true]);
+        }
+        while (i < m) left.push([x[i++], true]);
+        while (j < n) right.push([y[j++], true]);
+        var changed = left.filter(function (p) { return p[1]; }).length;
+        if (!changed || changed > Math.max(3, m * 0.4)) return null;
+        return { left: left, right: right };
+    }
+    function diffRow(label, parts) {
+        var row = el('p', 'diff-row');
+        row.appendChild(el('span', 'diff-label', label));
+        parts.forEach(function (p, k) {
+            if (k) row.appendChild(document.createTextNode(' '));
+            row.appendChild(p[1] ? el('mark', 'diff-mark', p[0]) : document.createTextNode(p[0]));
+        });
+        return row;
+    }
+
     function judgeBox(q, material, onPick) {
         var card = el('div', 'p-card j-card');
         card.appendChild(el('p', 'e-type', 'O/X 판단'));
@@ -1458,7 +1508,16 @@
                 var right = value === q.truth;
                 b.classList.add(right ? 'j-right' : 'j-miss');
                 result.appendChild(el('p', 'j-verdict ' + (right ? 'ok' : 'no'), (right ? '맞혔습니다. ' : '틀렸습니다. ') + '이 설명은 ' + (q.truth ? '원문과 맞습니다.' : '원문과 다릅니다.')));
-                result.appendChild(sourceLines([q.sentence], material, []));
+                var diff = q.truth ? null : diffWords(q.text, q.sentence);
+                if (diff) {
+                    var cmp = el('div', 'j-diff');
+                    cmp.appendChild(el('p', 'j-diff-h', '어디가 달랐나'));
+                    cmp.appendChild(diffRow('이 설명', diff.left));
+                    cmp.appendChild(diffRow('원문', diff.right));
+                    result.appendChild(cmp);
+                } else {
+                    result.appendChild(sourceLines([q.sentence], material, []));
+                }
                 result.hidden = false;
                 onPick(right);
             });
@@ -2666,9 +2725,11 @@
         if (loadEntries().some(function (e) { return e.sample; })) return;
         // "오늘 1차 복습"이 도착한 화면이 보이도록 하루 전에 등록한 자료로 만든다
         var created = Course.addDays(today, -1), exam = Course.addDays(today, 14);
+        var made = window.RecourseSample;
         save({
-            token: 'sample-' + ReadAd.uid().slice(0, 8), subject: '미시경제학', type: 'concept', material: SAMPLE_TEXT,
-            exam_date: exam, created: created, plan: Course.createPlan(created, exam), memory: {}, sessions: 0, sample: true
+            token: 'sample-' + ReadAd.uid().slice(0, 8), subject: made ? made.subject : '미시경제학', unit: made ? made.unit : '',
+            type: 'concept', material: made ? made.material : SAMPLE_TEXT, generated: made ? made.generated : undefined,
+            mode: made ? 'ai' : 'kiwi', exam_date: exam, created: created, plan: Course.createPlan(created, exam), memory: {}, sessions: 0, sample: true
         });
         render();
     });

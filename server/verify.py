@@ -25,6 +25,7 @@ MAX_POINTS = 5          # 묶음 하나의 문장 수
 MIN_ITEMS, MAX_ITEMS = 2, 6     # 서술형 하나의 채점 항목 수
 MAX_REFS = 4
 MAX_POINT_LENGTH = 130
+MAX_ANSWER_LENGTH, MAX_ANSWER_REFS = 300, 6     # 서술형 모범 답안 한 문단
 MAX_TITLE_LENGTH = 40
 MAX_QUESTION_LENGTH = 160
 ESSAY_TYPES = ('explain', 'compare', 'argument', 'process')
@@ -419,6 +420,24 @@ _SHALLOW_Q = re.compile(r'무엇(?:인가|입니까|이라고)|정의하(?:라|�
 _DEEP_Q = re.compile(r'왜|이유|어떻게|어떤 차이|차이|비교|구분|조건|경우|때문|한계|문제가|과정|순서|관계|영향|달라|바뀌|why|how|compare|differ|distinguish|if |what happens|limit|relationship|effect', re.I)
 
 
+def check_answer(sentences, value):
+    """
+    서술형 모범 답안 한 문단. 근거 문장과 어긋나면 원문으로 바꾸지 않고 없앤다(없어도 채점 항목은 남는다).
+    돌려주는 값: {'text', 'sources'} 또는 None.
+    """
+    if not isinstance(value, dict):
+        return None
+    refs = [n for n in dict.fromkeys(n for n in _list(value.get('refs')) if type(n) is int)
+            if 1 <= n <= len(sentences)][:MAX_ANSWER_REFS]
+    text = _clean(value.get('text'))
+    if not refs or not 20 <= len(text) <= MAX_ANSWER_LENGTH:
+        return None
+    problem, _words = check_statement(text, sentences, refs)
+    if problem:
+        return None
+    return {'text': text, 'sources': [sentences[i - 1] for i in refs]}
+
+
 def check_essays(sentences, value, limit):
     document = ' '.join(sentences)
     out, rejected, seen = [], [], set()
@@ -448,7 +467,11 @@ def check_essays(sentences, value, limit):
         if len(out) < limit:
             seen.add(nlp.squash(question))
             kind = essay.get('type') if essay.get('type') in ESSAY_TYPES else 'explain'
-            out.append({'type': kind, 'question': question, 'items': items})
+            item = {'type': kind, 'question': question, 'items': items}
+            answer = check_answer(sentences, essay.get('answer'))
+            if answer:
+                item['answer'] = answer
+            out.append(item)
     return out, rejected
 
 

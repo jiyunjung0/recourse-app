@@ -333,6 +333,17 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .e-answer { width: 100%; border: 1.5px solid var(--line); border-radius: 14px; padding: 11px 12px; font: inherit; font-size: 0.92rem; line-height: 1.65; color: var(--ink); background: var(--paper); resize: vertical; }
 .e-answer:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.15); }
 .e-guide { font-size: 0.8rem; font-weight: 700; color: var(--sub); margin: 14px 0 4px; }
+/* 해설: 바뀐 말 표시, 모범 답안 */
+.j-diff { margin-top: 10px; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
+.j-diff-h { margin: 0 0 6px; font-size: 0.78rem; font-weight: 800; color: var(--accent); }
+.diff-row { margin: 4px 0; line-height: 1.6; font-size: 0.92rem; color: var(--ink); }
+.diff-label { display: inline-block; min-width: 3.4em; margin-right: 6px; font-size: 0.76rem; font-weight: 800; color: var(--sub); }
+.diff-mark { background: var(--accent-soft); color: var(--accent); font-weight: 800; border-radius: 4px; padding: 0 3px; }
+.e-model { margin-top: 12px; padding: 12px 14px; background: var(--accent-soft); border-radius: 12px; }
+.e-model-h { margin: 0 0 4px; font-size: 0.78rem; font-weight: 800; color: var(--accent); }
+.e-model-t { margin: 0 0 4px; line-height: 1.7; font-size: 0.94rem; color: var(--ink); }
+.sample-note { margin-top: 6px; }
+
 /* 과목(폴더)과 단원(파일) 구별 */
 .ico { flex: none; display: inline-flex; width: 36px; height: 36px; align-items: center; justify-content: center; border-radius: 11px; }
 .ico svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
