@@ -272,21 +272,92 @@
     function roundName(item) { return item.mock ? '전체 복습' : (item.index + 1) + '차 복습'; }
 
     /*
-     과목 전체 복습(모의고사) 날짜. 단원 복습(작은 복습)이 이어지는 사이사이에 과목 전체를 한 번에 푼다.
-      - 시작일(과목에 첫 단원을 넣은 날)부터 목표일까지가 5일 미만이면 만들지 않는다.
-      - 중간에 한 번(기간의 58%, 20일 이상이면 50%와 78%에서 두 번), 마지막은 목표일 전날이다.
+     한 과목의 일정: 단원 복습(작은 복습)과 과목 전체 복습(큰 복습)이 번갈아 이어진다.
+      작게 작게 → 전체 → 작게 → 전체 (마지막은 목표일 전날의 전체 복습)
+      - 시작일(과목에 첫 단원을 넣은 날)부터 목표일까지가 5일 미만이면 전체 복습 없이 단원 복습만 한다.
+      - 전체 복습: 기간의 절반쯤에 한 번 (20일 이상이면 50%와 78%에서 두 번), 마지막은 목표일 전날이다.
+      - 단원 복습: 전체 복습 사이사이에 놓는다. 처음 구간은 간격이 점점 벌어지게 (최대 3번),
+        그다음 구간은 4일에 한 번 꼴로 (최대 2번), 마지막 전체 복습 바로 앞 구간은 5일 넘게 비었을 때만 한 번.
       - 날짜는 시작일과 목표일로만 정해서, 단원을 더 넣어도 바뀌지 않는다.
     */
-    function mockDates(start, exam) {
-        var D = daysBetween(start, exam);
+    function bigDays(D) {
         if (D < 5) return [];
         var days = [];
-        (D >= 20 ? [0.5, 0.78] : [0.58]).forEach(function (f) {
+        (D >= 20 ? [0.5, 0.78] : [0.5]).forEach(function (f) {
             var d = Math.round(D * f);
             if (d >= 3 && d <= D - 3 && days.indexOf(d) < 0) days.push(d);
         });
         days.push(D - 1);
-        return days.sort(function (a, b) { return a - b; }).map(function (d) { return addDays(start, d); });
+        return days.sort(function (a, b) { return a - b; });
+    }
+    var FIRST_SPOTS = { 1: [0.35], 2: [0.2, 0.6], 3: [0.14, 0.43, 0.72] };
+    function smallDays(D, bigs) {
+        var anchors = [0].concat(bigs), out = [];
+        for (var i = 0; i < bigs.length; i++) {
+            var a = anchors[i], b = anchors[i + 1], L = b - a, last = i === bigs.length - 1;
+            var n = i === 0 ? Math.max(1, Math.min(3, Math.round(L / 2.5))) : Math.min(last ? 1 : 2, Math.round(L / 4));
+            if (i && last && L < 5) n = 0;
+            n = Math.min(n, L - 1);
+            if (n < 1) continue;
+            for (var k = 1; k <= n; k++) {
+                var f = i === 0 ? FIRST_SPOTS[n][k - 1] : k / (n + 1);
+                var d = Math.max(a + 1, Math.min(b - 1, a + Math.round(f * L)));
+                if (out.indexOf(d) < 0) out.push(d);
+            }
+        }
+        return out.sort(function (a, b) { return a - b; });
+    }
+    function layout(start, exam) {
+        var D = daysBetween(start, exam);
+        var bigs = bigDays(D);
+        if (!bigs.length) return { big: [], small: offsets(D).map(function (d) { return addDays(start, d); }) };
+        return {
+            big: bigs.map(function (d) { return addDays(start, d); }),
+            small: smallDays(D, bigs).map(function (d) { return addDays(start, d); })
+        };
+    }
+    function mockDates(start, exam) { return layout(start, exam).big; }
+
+    /*
+     단원의 남은 복습을 과목 일정(layout)에 맞춘다. 끝낸 회차와 지나간(놓친) 회차는 그대로 둔다.
+      - 오늘 이후의 단원 복습 날짜는 layout의 작은 복습 날짜로 바꾼다 (전체 복습이 없는 짧은 기간이면 그대로).
+      - 새로 넣은 단원은 첫 복습이 3일 넘게 늦지 않게 내일을 앞에 붙인다.
+      - 다시 짜기에서 오늘 바로 시작하는 회차는 오늘로 둔다.
+      - load가 있으면 같은 날 몰리지 않게 앞뒤 하루까지만 옮긴다 (전체 복습 날과 앞뒤 회차는 피한다).
+    */
+    function fitPlan(plan, exam, start, today, load) {
+        var lay = layout(start, exam);
+        if (!lay.big.length) return plan;
+        var keep = plan.filter(function (r) { return r.doneOn || r.date < today; });
+        var movable = plan.filter(function (r) { return !r.doneOn && r.date >= today; });
+        if (!movable.length) return plan;
+        var days = lay.small.filter(function (d) { return d >= today; });
+        if (movable[0].date === today && days[0] !== today && lay.big.indexOf(today) < 0) days.unshift(today);
+        else if (!keep.length && days.length && daysBetween(today, days[0]) > 3 && lay.big.indexOf(addDays(today, 1)) < 0) days.unshift(addDays(today, 1));
+        if (!days.length) return plan;
+        days = days.slice(0, Math.max(1, 10 - keep.length));
+        if (load) {
+            for (var i = 0; i < days.length; i++) {
+                if (days[i] === today || (i === 0 && days[i] === addDays(today, 1) && !keep.length)) continue;
+                var lo = Math.max(addDays(days[i], -1), i ? addDays(days[i - 1], 1) : today);
+                var hi = i < days.length - 1 ? addDays(days[i + 1], -1) : addDays(days[i], 1);
+                var best = days[i];
+                [addDays(days[i], -1), days[i], addDays(days[i], 1)].forEach(function (c) {
+                    if (c < lo || c > hi || c < today || c >= exam || lay.big.indexOf(c) >= 0) return;
+                    if ((load[c] || 0) < (load[best] || 0)) best = c;
+                });
+                days[i] = best;
+            }
+        }
+        var used = {};
+        plan.forEach(function (r) { used[r.id] = true; });
+        var n = 0;
+        var fresh = days.map(function (d) {
+            do { n++; } while (used['r' + n]);
+            used['r' + n] = true;
+            return { id: 'r' + n, date: d, doneOn: null, result: null };
+        });
+        return keep.concat(fresh).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
     }
 
     // ---------- 자료 제공 ----------
@@ -422,7 +493,7 @@
     globalThis.Course = {
         SESSION_LIMIT: SESSION_LIMIT, FINAL_LIMIT: FINAL_LIMIT, MOCK_LIMIT: MOCK_LIMIT,
         addDays: addDays, daysBetween: daysBetween, offsets: offsets, createPlan: createPlan, addLoad: addLoad, spread: spread,
-        stateOf: stateOf, complete: complete, replan: replan, reschedule: reschedule, intensify: intensify, MIN_DENSE_DAYS: MIN_DENSE_DAYS, calendarRange: calendarRange, roundName: roundName, mockDates: mockDates,
+        stateOf: stateOf, complete: complete, replan: replan, reschedule: reschedule, intensify: intensify, MIN_DENSE_DAYS: MIN_DENSE_DAYS, calendarRange: calendarRange, roundName: roundName, mockDates: mockDates, layout: layout, fitPlan: fitPlan,
         questionKey: questionKey, pickQuestions: pickQuestions, dailyCap: dailyCap, learnRoundsLeft: learnRoundsLeft, unseenOf: unseenOf, recordAnswer: recordAnswer,
         sessionSteps: sessionSteps, reviewList: reviewList, reviewBlocks: reviewBlocks, splitParts: splitParts, PART_TARGET: PART_TARGET, PART_MAX: PART_MAX
     };

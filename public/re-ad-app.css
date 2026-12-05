@@ -171,6 +171,12 @@ body[data-view="today"] .app-main, body[data-view="materials"] .app-main { paddi
 .cc-tag { flex: none; font-size: 0.68rem; font-weight: 700; color: var(--sub); background: var(--soft); border-radius: 999px; padding: 2px 8px; }
 .cc-dday { flex: none; font-size: 0.78rem; font-weight: 800; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 3px 10px; }
 .course-svg { display: block; width: 100%; height: auto; margin: 10px 0 4px; }
+.course-map .course-svg { margin: 6px 0 2px; }
+.map-legend { display: flex; gap: 14px; margin: 0 0 4px; font-size: 0.74rem; color: var(--sub); }
+.map-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.map-legend i { display: inline-block; width: 5px; border-radius: 3px; }
+.map-legend .lg-small i { height: 11px; background: var(--mid); }
+.map-legend .lg-big i { height: 15px; background: var(--ink); }
 .cc-task { border-top: 1px solid var(--line); padding-top: 12px; }
 .cc-task strong { display: block; font-size: 1.08rem; font-weight: 800; }
 .cc-task p { color: var(--sub); font-size: 0.86rem; margin-top: 3px; }

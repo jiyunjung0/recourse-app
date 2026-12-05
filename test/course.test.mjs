@@ -443,7 +443,7 @@ test('큰 자료는 단원 크기가 고르다: 36쪽을 앞 32쪽 + 뒤 4쪽처
 // ---------- 과목 전체 복습(모의고사) 날짜 ----------
 test('전체 복습: 5일 미만이면 없고, 보통은 중간 한 번과 목표일 전날', () => {
     assert.deepEqual(C.mockDates('2026-12-01', '2026-12-05'), []);
-    assert.deepEqual(C.mockDates('2026-12-05', '2026-12-18'), ['2026-12-13', '2026-12-17']);
+    assert.deepEqual(C.mockDates('2026-12-05', '2026-12-18'), ['2026-12-12', '2026-12-17']);
     assert.deepEqual(C.mockDates('2026-12-01', '2026-12-07'), ['2026-12-04', '2026-12-06']);
 });
 test('전체 복습: 20일 이상이면 중간에 두 번, 날짜는 오름차순이고 목표일 전에 끝난다', () => {
@@ -457,4 +457,30 @@ test('전체 복습: 시작일과 목표일로만 정해져서 같은 입력은 
     assert.deepEqual(C.mockDates('2026-12-05', '2026-12-18'), C.mockDates('2026-12-05', '2026-12-18'));
     assert.equal(C.roundName({ mock: true, index: 0 }), '전체 복습');
     assert.equal(C.roundName({ index: 1 }), '2차 복습');
+});
+
+test('과목 일정: 작은 복습과 전체 복습이 번갈아 가고 마지막은 전체 복습이다', () => {
+    const at = (d) => C.addDays('2026-12-05', d);
+    const l = C.layout('2026-12-05', at(13));
+    assert.deepEqual(l.small, [1, 3, 5, 10].map(at));
+    assert.deepEqual(l.big, [7, 12].map(at));
+    // 전체 복습 사이에도 작은 복습이 있다
+    assert.ok(l.small.some((d) => d > l.big[0] && d < l.big[1]));
+    assert.ok(l.small.every((d) => !l.big.includes(d)));
+});
+test('과목 일정: 기간이 길수록 단원 복습과 전체 복습이 늘어난다', () => {
+    const count = (D) => { const l = C.layout('2026-12-05', C.addDays('2026-12-05', D)); return [l.small.length, l.big.length]; };
+    const a = count(14), b = count(30);
+    assert.ok(b[0] > a[0] && b[1] > a[1]);
+    assert.deepEqual(count(3)[1], 0);
+});
+test('fitPlan: 끝낸 회차는 두고 남은 회차를 과목 일정에 맞춘다', () => {
+    const start = '2026-12-05', exam = '2026-12-18';
+    const plan = C.createPlan(start, exam, null);
+    const fit = C.fitPlan(plan, exam, start, start, null);
+    assert.deepEqual(fit.map((r) => r.date), C.layout(start, exam).small);
+    const done = C.complete(fit, fit[0].id, '2026-12-06', null);
+    const again = C.fitPlan(done, exam, start, '2026-12-07', null);
+    assert.equal(again[0].doneOn, '2026-12-06');
+    assert.ok(again.slice(1).every((r) => r.date >= '2026-12-07'));
 });

@@ -146,7 +146,11 @@
         return picked;
     }
 
+    // AI 없이 규칙으로 만든 자료는 품질이 낮아 쓰지 않는다 (앱은 Headlines.rules = false로 끈다. 테스트는 규칙을 그대로 검사한다)
+    function noRules(entry) { return window.Headlines && window.Headlines.rules === false && entry.mode !== 'ai'; }
+
     function build(entry) {
+        if (noRules(entry)) return [];
         var g = entry.generated;
         if (g && g.headlines && g.headlines.length) return g.headlines;
         // 복습 정리가 있으면 한 줄 읽을거리를 따로 만들지 않는다
@@ -204,6 +208,7 @@
 
     // AI가 만든 복습 정리 [{ title, points: [{ text, sources, verbatim }] }]
     function notes(entry) {
+        if (noRules(entry)) return [];
         var g = entry.generated;
         return (g && g.notes) || [];
     }
@@ -235,6 +240,7 @@
     }
 
     function allQuiz(entry) {
+        if (noRules(entry)) return [];
         var g = entry.generated;
         // 화면에서 token을 덧붙이므로 복사해서 돌려준다
         if (g && ((g.quiz && g.quiz.length) || (g.essays && g.essays.length) || (g.judges && g.judges.length) || (g.maths && g.maths.length))) {
@@ -263,5 +269,5 @@
         return out;
     }
 
-    window.Headlines = { TYPE_NAME: TYPE_NAME, build: build, sentences: sentences, quiz: quiz, notes: notes, pageOf: pageOf, isNoise: isNoise, isFormula: looksLikeFormula, hasLooseSymbol: hasLooseSymbol };
+    window.Headlines = { rules: true, TYPE_NAME: TYPE_NAME, build: build, sentences: sentences, quiz: quiz, notes: notes, pageOf: pageOf, isNoise: isNoise, isFormula: looksLikeFormula, hasLooseSymbol: hasLooseSymbol };
 })();
