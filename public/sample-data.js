@@ -377,7 +377,9 @@ window.RecourseSample = {
     "expr": "-5 / 10",
     "value": -0.5,
     "answer": "-0.5",
-    "unit": ""
+    "unit": "",
+    "steps": [],
+    "basis": []
    },
    {
     "question": "가격이 20% 내리자 수요량이 30% 늘었다. 수요의 가격탄력성 E의 값은 얼마인가? (부호도 구하시오)",
@@ -385,7 +387,9 @@ window.RecourseSample = {
     "expr": "30 / -20",
     "value": -1.5,
     "answer": "-1.5",
-    "unit": ""
+    "unit": "",
+    "steps": [],
+    "basis": []
    }
   ]
  }

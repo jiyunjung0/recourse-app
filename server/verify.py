@@ -966,7 +966,8 @@ def add_code_judges(result, sentences):
 # 확인하는 것은 "식의 계산 결과가 적힌 답과 같은가", "식의 숫자가 문제나 수식에 있는 값인가"까지다.
 # 식이 수식을 제대로 적용했는지는 코드가 알 수 없다. 화면에서는 수식과 계산식을 함께 보여 사용자가 확인하게 한다.
 MAX_FORMULAS = 8
-MATH_LIMIT = 4
+MATH_LIMIT = 6
+MAX_STEPS = 4
 MAX_MATH_QUESTION = 200
 _FORMULA_LABEL = re.compile(r'^\s*(?:수식|formula)\s*[:：]\s*', re.I)
 _MATH_FUNCS = {'sqrt': math.sqrt, 'ln': math.log, 'log10': math.log10, 'log2': math.log2, 'exp': math.exp,
@@ -1062,16 +1063,40 @@ def _expr_numbers(expr):
     return [float(n.value) for n in ast.walk(ast.parse(expr.strip(), mode='eval')) if isinstance(n, ast.Constant)]
 
 
-def check_math(formulas, item):
-    """계산 문제 하나 확인. (정리된 항목 또는 None, 버리는 이유)"""
+_SCALES = {'조': 1e12, '억': 1e8, '만': 1e4, '천': 1e3, 'k': 1e3, 'm': 1e6, 'b': 1e9, 'g': 1e9, 't': 1e12}
+_SCALED = re.compile(r'(\d+(?:,\d{3})*(?:\.\d+)?)\s*(조|억|만|천|[kKmMbBgGtT](?![A-Za-z]))')
+_PERCENT = re.compile(r'(\d+(?:\.\d+)?)\s*%')
+
+
+def _given_numbers(text):
+    """글에 적힌 수. 70억, 7B, 5% 같은 표기는 계산에 쓰는 값(7000000000, 0.05)도 함께 인정한다."""
+    out = {float(n.replace(',', '')) for n in numbers_in(text)}
+    for number, unit in _SCALED.findall(text):
+        out.add(float(number.replace(',', '')) * _SCALES[unit.lower() if unit.isascii() else unit])
+    for number in _PERCENT.findall(text):
+        out.add(float(number) / 100)
+    return out
+
+
+def check_math(formulas, item, sentences=()):
+    """
+    풀이형 문제 하나 확인. (정리된 항목 또는 None, 버리는 이유)
+    근거는 수식 목록의 식(formula_no)이나 자료 문장(refs)이다. 답과 풀이 단계의 값은 코드가 계산식을 직접 계산해 정한다.
+    """
     number = item.get('formula_no')
-    if type(number) is not int or not 1 <= number <= len(formulas):
-        return None, '수식 번호가 목록에 없음'
-    formula = formulas[number - 1]
+    refs = [n for n in dict.fromkeys(n for n in _list(item.get('refs')) if type(n) is int) if 1 <= n <= len(sentences)][:2]
+    if type(number) is int and 1 <= number <= len(formulas):
+        formula = formulas[number - 1]
+        basis = [formula]
+    elif refs:
+        basis = [sentences[n - 1] for n in refs]
+        formula = ' / '.join(basis)[:300]
+    else:
+        return None, '수식 번호가 목록에 없음' if type(number) is int and number > 0 else '근거 식이나 문장이 없음'
     question = _clean(item.get('question'))
     if not 12 <= len(question) <= MAX_MATH_QUESTION:
         return None, '문제 길이가 알맞지 않음'
-    given = {float(n.replace(',', '')) for n in numbers_in(question + ' ' + formula)}
+    given = _given_numbers(question + ' ' + ' '.join(basis))
     if not any(float(n.replace(',', '')) not in _FREE_NUMBERS for n in numbers_in(question)):
         return None, '문제에 값이 없음'
     expr = item.get('expr')
@@ -1089,15 +1114,32 @@ def check_math(formulas, item):
     shown = format_number(value)
     if shown.replace('-', '') in [n.replace(',', '') for n in numbers_in(question)]:
         return None, '문제에 답이 드러남'
+    steps = []
+    for step in _list(item.get('steps'))[:MAX_STEPS]:
+        if not isinstance(step, dict):
+            continue
+        label, step_expr = _clean(step.get('label'))[:40], step.get('expr')
+        result = safe_eval(step_expr)
+        if not label or result is None or any(n not in given and n not in _FREE_NUMBERS for n in _expr_numbers(step_expr)):
+            steps = []          # 하나라도 확인하지 못한 풀이는 통째로 뺀다 (앞뒤가 이어지지 않는다)
+            break
+        steps.append({'label': label, 'expr': re.sub(r'\s+', ' ', step_expr.strip()), 'value': format_number(result)})
+    if steps and abs(float(steps[-1]['value'].replace(',', '')) - value) > max(abs(value) * 0.005, 1e-9):
+        steps = []
     unit = _clean(item.get('unit'))[:12]
     return {'question': question, 'formula': formula, 'expr': re.sub(r'\s+', ' ', expr.strip()),
-            'value': float(f'{value:.6g}'), 'answer': shown, 'unit': unit}, None
+            'value': float(f'{value:.6g}'), 'answer': shown, 'unit': unit, 'steps': steps,
+            'basis': basis if formula_no_missing(number, formulas) else []}, None
 
 
-def check_maths(formulas, value, limit=MATH_LIMIT):
+def formula_no_missing(number, formulas):
+    return not (type(number) is int and 1 <= number <= len(formulas))
+
+
+def check_maths(formulas, value, limit=MATH_LIMIT, sentences=()):
     passed, rejected, seen = [], [], set()
     for item in value if isinstance(value, list) else []:
-        done, reason = check_math(formulas, item) if isinstance(item, dict) else (None, '형식이 잘못된 항목')
+        done, reason = check_math(formulas, item, sentences) if isinstance(item, dict) else (None, '형식이 잘못된 항목')
         if not done:
             rejected.append(reason)
         elif done['question'] in seen:

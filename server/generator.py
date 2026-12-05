@@ -165,6 +165,11 @@ def has_tex(sentences):
     return sum(bool(_TEX_MARK.search(s)) for s in sentences) >= 2
 
 
+def has_numbers(sentences):
+    """숫자나 수식 기호가 든 문장이 셋 이상인가 (풀이형 문제를 만들어 볼 만한 자료인가)."""
+    return sum(bool(re.search(r'\d', s)) or has_tex([s] * 2) for s in sentences) >= 3
+
+
 def build_messages(sentences, material_type, subject):
     numbered = numbered_text(sentences)
     user = f'과목: {subject}\n자료 유형: {TYPE_GUIDE[material_type]}\n\n<원문>\n{numbered}\n</원문>'
@@ -250,25 +255,27 @@ def parse_repair(text):
     raise ValueError('모델 출력에서 JSON을 찾지 못함')
 
 
-MATH_SYSTEM = """너는 대학생이 이미 배운 단원을 시험 전에 복습하도록 돕는 편집자다. 자료에서 읽은 수식 목록과 자료의 문장 일부를 받는다.
-수식에 값을 넣어 숫자 하나로 답하는 계산 문제를 <math_limit>개까지 만든다. 목록의 수식만 쓰고, 자료에 없는 공식을 끌어 쓰지 않는다.
-- formula_no: 문제가 쓰는 수식의 번호(1부터). 문제 하나는 수식 하나만 쓴다.
-- question: 값을 모두 담은 한두 문장(200자 이내). 문제만 읽어도 각 값이 무엇인지 알 수 있게 쓴다. 답은 쓰지 않는다. 수식 속 기호의 뜻이 수식 줄이나 문장에 없으면 그 수식은 쓰지 않는다. 원문의 언어로 쓴다.
-- expr: 문제의 값을 수식에 넣은 계산식 하나. 숫자, + - * / ** ( )만 쓰고, 함수는 sqrt ln log10 log2 exp sin cos tan abs, 상수는 pi e만 쓴다(각은 라디안). 문제에 쓴 값(또는 수식에 적힌 상수)만 숫자로 쓴다. 변수 이름을 쓰지 않는다. 예: "0.5 * 2 * 3 ** 2"
-- answer: expr을 계산한 값(숫자). 직접 계산해서 쓴다.
-- unit: 답의 단위. 없으면 빈 글자.
-값을 넣어 계산할 수 없는 수식(항등식, 기호의 뜻이 없는 식, 값이 아니라 모양만 말하는 식)은 쓰지 않는다. 쓸 만한 수식이 없으면 {"maths": []}를 낸다. 개수를 채우려고 억지로 만들지 않는다.
-같은 수식으로 둘을 낼 때는 구하는 값이 달라야 한다(예: 다른 변수를 구한다).
+MATH_SYSTEM = """너는 이공계 과목을 시험 전에 복습하도록 돕는 출제자다. 번호가 붙은 자료 문장과 (있으면) 자료에서 읽은 수식 목록을 받는다.
+자료의 식, 정리, 정의, 알고리즘을 **새로운 값으로 직접 적용해 푸는 문제**를 <math_limit>개까지 만든다. 자료의 문장을 가리거나 바꾸는 문제가 아니라, 시험에 나올 풀이형 문제다. 풀이형으로 낼 거리가 없는 자료(정의와 설명만 있는 자료)는 {"maths": []}를 낸다. 개수를 채우려고 억지로 만들지 않는다.
+- 자료에 나온 식, 정리, 정의, 알고리즘만 쓴다. 자료 밖의 공식을 끌어 쓰지 않는다. 자료의 예제 숫자를 그대로 쓰지 말고 값을 바꾼다.
+- 문제 유형을 섞는다: ① 식에 값을 넣어 구하기 ② 거꾸로 다른 변수 구하기(역산) ③ 두 경우를 비교한 비율이나 차 ④ 앞 결과를 다음 식에 쓰는 두 단계 이상의 계산 ⑤ 작은 숫자 예제로 알고리즘을 한 단계씩 따라가기(예: 점수 계산, 정규화, 메모리 크기, 확률 합) ⑥ 조건을 만족하는 값 구하기(예: 부등식이 처음 1보다 작아지는 n).
+- refs: 문제가 쓰는 식이나 정의가 적힌 자료 문장 번호(1~2개). formula_no: 수식 목록에 있는 식을 쓰면 그 번호(1부터), 아니면 0.
+- question: 값을 모두 담은 한두 문장(200자 이내). 문제만 읽어도 기호와 값이 무엇인지 알 수 있게 쓴다(기호의 뜻을 말로 푼다). 답은 쓰지 않는다. 원문의 언어로 쓴다.
+- expr: 문제의 값을 식에 넣은 계산식 하나. 숫자, + - * / ** ( )만 쓰고, 함수는 sqrt ln log10 log2 exp sin cos tan abs, 상수는 pi e만 쓴다(각은 라디안). 문제에 쓴 값(또는 refs 문장에 적힌 상수)만 숫자로 쓴다. 변수 이름을 쓰지 않는다. 예: "0.5 * 2 * 3 ** 2"
+- answer: expr을 계산한 값(숫자). 직접 계산해서 쓴다. unit: 답의 단위(없으면 빈 글자).
+- steps: 풀이 단계 2~4개. 각 단계는 {"label": 무엇을 구하는 단계인지 한 구(30자 이내), "expr": 그 값을 구하는 계산식(위 expr과 같은 규칙, 문제의 값만 사용)}이다. 마지막 단계의 결과가 answer와 같아야 한다. 단계 수가 하나뿐인 쉬운 문제는 steps를 빈 목록으로 둔다.
+같은 식으로 여러 문제를 낼 때는 구하는 값이나 유형이 달라야 한다.
 설명 없이 아래 모양의 JSON만 출력한다.
-{"maths": [{"formula_no": 1, "question": "...", "expr": "...", "answer": 0.0, "unit": ""}]}"""
+{"maths": [{"formula_no": 0, "refs": [1], "question": "...", "expr": "...", "answer": 0.0, "unit": "", "steps": [{"label": "...", "expr": "..."}]}]}"""
 
 
 def build_math_messages(sentences, formulas, subject, limit):
-    """수식 목록(번호 붙임)과 맥락이 되는 문장 일부로 계산 문제를 쓰게 한다."""
-    context = '\n'.join(sentences)[:2500]
-    numbered = '\n'.join(f'{i}. {f}' for i, f in enumerate(formulas, 1))
-    user = f'과목: {subject}\n\n<수식>\n{numbered}\n</수식>\n\n<자료 일부>\n{context}\n</자료 일부>'
-    return [{'role': 'system', 'content': MATH_SYSTEM.replace('<math_limit>', str(limit))}, {'role': 'user', 'content': user}]
+    """자료 문장(번호 붙임)과 수식 목록(있으면)으로 풀이형 문제를 쓰게 한다."""
+    body = numbered_text(sentences)[:7000]
+    parts = [f'과목: {subject}', '', '<자료>', body, '</자료>']
+    if formulas:
+        parts += ['', '<수식>'] + [f'{i}. {f}' for i, f in enumerate(formulas, 1)] + ['</수식>']
+    return [{'role': 'system', 'content': MATH_SYSTEM.replace('<math_limit>', str(limit))}, {'role': 'user', 'content': '\n'.join(parts)}]
 
 
 def parse_math(text):

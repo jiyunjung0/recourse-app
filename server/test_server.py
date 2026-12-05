@@ -1934,3 +1934,29 @@ class InequalityJudgeTests(unittest.TestCase):
         self.assertEqual(len(flipped), 1)
         self.assertIn('\ge', flipped[0]['text'])
         self.assertEqual(flipped[0]['sentence'], sentences[1])
+
+
+class ProblemFromSentencesTests(unittest.TestCase):
+    S = ['모델의 매개변수 메모리는 매개변수 수에 자료형 바이트 수를 곱한 값이다.', '16비트 실수는 2바이트를 쓴다.']
+
+    def item(self, **kw):
+        base = {'formula_no': 0, 'refs': [1, 2], 'question': '매개변수가 70억 개이고 16비트(2바이트) 실수로 저장할 때 매개변수 메모리는 몇 GB인가? (1GB = 1000000000바이트)',
+                'expr': '7000000000 * 2 / 1000000000', 'answer': 14, 'unit': 'GB',
+                'steps': [{'label': '바이트 수', 'expr': '7000000000 * 2'}, {'label': 'GB로 바꾸기', 'expr': '7000000000 * 2 / 1000000000'}]}
+        base.update(kw)
+        return base
+
+    def test_problem_grounded_in_sentences_with_verified_steps(self):
+        done, reason = verify.check_math([], self.item(), self.S)
+        self.assertIsNone(reason)
+        self.assertEqual(done['answer'], '14')
+        self.assertEqual([s['value'] for s in done['steps']], ['14000000000', '14'])
+        self.assertEqual(done['basis'], self.S)
+
+    def test_steps_that_do_not_end_at_the_answer_are_dropped(self):
+        done, _ = verify.check_math([], self.item(steps=[{'label': '바이트 수', 'expr': '7000000000 * 2'}]), self.S)
+        self.assertEqual(done['steps'], [])
+
+    def test_needs_a_basis_and_a_correct_answer(self):
+        self.assertEqual(verify.check_math([], self.item(refs=[]), self.S)[1], '근거 식이나 문장이 없음')
+        self.assertIsNone(verify.check_math([], self.item(answer=15), self.S)[0])

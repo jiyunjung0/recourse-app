@@ -252,7 +252,7 @@
                 return { kind: 'judge', text: j.text, truth: j.truth, answer: j.truth ? 'O' : 'X', sentence: j.sentence };
             })).concat((g.maths || []).map(function (m) {
                 // 계산 문제: 문장 근거가 없고 수식과 계산식이 근거다
-                return { kind: 'calc', text: m.question, formula: m.formula, expr: m.expr, value: m.value, unit: m.unit || '', answer: m.answer, sentence: '' };
+                return { kind: 'calc', text: m.question, formula: m.formula, expr: m.expr, value: m.value, unit: m.unit || '', answer: m.answer, steps: m.steps || [], basis: m.basis || [], sentence: '' };
             })).concat((g.essays || []).map(function (e) {
                 return { kind: 'essay', type: e.type, text: e.question, answer: '', sentence: '', items: e.items, model: e.answer || null };
             }));

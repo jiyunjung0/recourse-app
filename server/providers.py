@@ -69,8 +69,9 @@ SCHEMA = _object({
 
 # 계산 문제만 따로 쓰게 할 때의 답 모양
 MATH_SCHEMA = _object({
-    'maths': _array_of({'formula_no': {'type': 'integer'}, 'question': _TEXT, 'expr': _TEXT,
-                        'answer': {'type': 'number'}, 'unit': _TEXT}),
+    'maths': _array_of({'formula_no': {'type': 'integer'}, 'refs': _REFS, 'question': _TEXT, 'expr': _TEXT,
+                        'answer': {'type': 'number'}, 'unit': _TEXT,
+                        'steps': _array_of({'label': _TEXT, 'expr': _TEXT})}),
 })
 
 

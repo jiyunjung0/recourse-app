@@ -267,7 +267,7 @@ def run_math(backend, sentences, formulas, subject, deadline=None):
     자료에 수식이 있으면 계산 문제를 따로 한 번 묻는다. 실패해도 코스 만들기는 계속된다(계산 문제만 빠진다).
     계산식은 코드가 직접 계산해 적힌 답과 맞는 것만 남긴다 (verify.check_math). (문제 목록, 버린 이유 목록)
     """
-    if not formulas:
+    if not formulas and not generator.has_numbers(sentences):
         return [], []
     if deadline and time.monotonic() > deadline - MATH_MIN_LEFT:
         return [], ['시간이 모자라 계산 문제를 만들지 못함']
@@ -277,7 +277,7 @@ def run_math(backend, sentences, formulas, subject, deadline=None):
             text = backend.complete(messages, schema=providers.MATH_SCHEMA)
         else:
             text = backend.complete(messages)
-        return verify.check_maths(formulas, generator.parse_math(text))
+        return verify.check_maths(formulas, generator.parse_math(text), sentences=sentences)
     except Exception as error:      # 원문은 로그에 남기지 않는다
         log.error('계산 문제 만들기 실패: %s', type(error).__name__)
         return [], ['계산 문제를 만들지 못함']
@@ -297,9 +297,9 @@ def build_course(backends, sentences, material_type, subject, time_budget=None, 
     # 계산 문제는 정리·문제 만들기와 겹치지 않으므로 동시에 시작해 기다리는 시간을 줄인다
     pool, math_job = None, None
     first = as_list(backends)[:1]
-    if first and formulas:
+    if first and (formulas or generator.has_numbers(sentences)):
         pool = ThreadPoolExecutor(max_workers=1)
-        math_job = pool.submit(run_math, first[0], sentences, list(formulas), subject, deadline)
+        math_job = pool.submit(run_math, first[0], sentences, list(formulas or ()), subject, deadline)
     for backend in as_list(backends):
         if attempts and deadline and time.monotonic() > deadline:
             break

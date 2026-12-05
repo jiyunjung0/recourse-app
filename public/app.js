@@ -2254,7 +2254,7 @@
         var card = el('div', 'p-card c-card');
         card.appendChild(el('p', 'e-type', '계산 문제'));
         var formula = el('div', 'c-formula');
-        formula.appendChild(el('span', 'c-formula-h', '수식'));
+        formula.appendChild(el('span', 'c-formula-h', q.basis && q.basis.length ? '근거 원문' : '수식'));
         formula.appendChild(el('code', 'c-formula-t', q.formula));
         card.appendChild(formula);
         card.appendChild(el('p', 'p-q', q.text));
@@ -2284,13 +2284,15 @@
                 (right ? '맞혔습니다. ' : (given === null ? '정답을 확인합니다. ' : '틀렸습니다. ')) + '정답은 ' + q.answer + unit + '입니다.'));
             var work = el('div', 'c-work');
             work.appendChild(el('p', 'j-diff-h', '풀이'));
-            var line1 = el('p', 'diff-row');
-            line1.appendChild(el('span', 'diff-label', '수식'));
-            line1.appendChild(el('code', '', q.formula));
+            (q.steps || []).forEach(function (step, n) {
+                var row = el('p', 'diff-row');
+                row.appendChild(el('span', 'diff-label', (n + 1) + '단계'));
+                row.appendChild(el('code', '', step.label + ': ' + showExpr(step.expr) + ' = ' + step.value));
+                work.appendChild(row);
+            });
             var line2 = el('p', 'diff-row');
             line2.appendChild(el('span', 'diff-label', '계산'));
             line2.appendChild(el('code', '', showExpr(q.expr) + ' = ' + q.answer + unit));
-            work.appendChild(line1);
             work.appendChild(line2);
             work.appendChild(el('p', 'note c-note', '계산식의 값은 직접 계산해 확인했습니다. 수식에 값을 맞게 넣었는지는 위 수식과 견주어 보세요. 오차 1% 안의 답은 맞은 것으로 봅니다.'));
             result.appendChild(work);
@@ -2371,8 +2373,23 @@
         var card = el('div', 'p-card');
         if (CARD_NAME[q.kind]) card.appendChild(el('p', 'e-type', CARD_NAME[q.kind] + (q.page ? ' · ' + q.page + '쪽' : '')));
         card.appendChild(questionNode(q.text));
+        // 빈칸이 있는 문제는 답을 적는 칸을 둔다 (적어 보는 것이 떠올리기 연습이다)
+        var typed = null;
+        if (q.text.indexOf('____') >= 0) {
+            typed = el('input', 'p-input');
+            typed.type = 'text';
+            typed.setAttribute('autocomplete', 'off');
+            typed.setAttribute('autocapitalize', 'off');
+            typed.setAttribute('spellcheck', 'false');
+            typed.setAttribute('aria-label', '빈칸에 들어갈 말');
+            typed.placeholder = '빈칸에 들어갈 말을 적어 보세요';
+            card.appendChild(typed);
+        }
         var answer = el('div', 'p-answer');
         answer.hidden = true;
+        var verdict = el('p', 'j-verdict');
+        verdict.hidden = true;
+        answer.appendChild(verdict);
         var strong = el('p', 'p-a');
         strong.appendChild(el('strong', '', q.answer));
         answer.appendChild(strong);
@@ -2384,10 +2401,30 @@
         judge.hidden = true;
         judge.appendChild(button('btn ghost', '기억나지 않았습니다', function () { answerQuestion(false); }));
         judge.appendChild(button('btn', '기억났습니다', function () { answerQuestion(true); }));
-        var reveal = button('btn block', '정답 보기', function () { answer.hidden = false; judge.hidden = false; reveal.hidden = true; });
+        var reveal = button('btn block', typed ? '정답 확인' : '정답 보기', function () {
+            answer.hidden = false; judge.hidden = false; reveal.hidden = true;
+            if (typed) {
+                typed.disabled = true;
+                var given = typed.value.trim();
+                if (given) {
+                    var same = sameAnswer(given, q.answer);
+                    verdict.className = 'j-verdict ' + (same ? 'ok' : 'no');
+                    verdict.textContent = same ? '맞게 적었습니다.' : '내 답: ' + given + (given.length > 1 ? ' (정답과 다릅니다. 오타라면 아래에서 직접 고르세요)' : '');
+                    verdict.hidden = false;
+                }
+            }
+        });
+        if (typed) typed.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && !reveal.hidden) { ev.preventDefault(); reveal.click(); } });
         questionExtras(body);
         foot(reveal);
         foot(judge);
+    }
+
+    // 적은 답과 정답이 같은가: 공백, 대소문자, 구두점, 괄호 설명은 무시한다
+    function sameAnswer(given, answer) {
+        function flat(s) { return String(s).toLowerCase().replace(/\([^)]*\)/g, '').replace(/[\s\-_.,·'"“”‘’]/g, ''); }
+        var a = flat(given), b = flat(answer);
+        return a.length > 0 && a === b;
     }
 
     function answerQuestion(right) {
