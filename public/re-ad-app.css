@@ -171,8 +171,15 @@ body[data-view="today"] .app-main, body[data-view="materials"] .app-main { paddi
 .cc-tag { flex: none; font-size: 0.68rem; font-weight: 700; color: var(--sub); background: var(--soft); border-radius: 999px; padding: 2px 8px; }
 .cc-dday { flex: none; font-size: 0.78rem; font-weight: 800; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 3px 10px; }
 .course-svg { display: block; width: 100%; height: auto; margin: 10px 0 4px; }
-.course-map .course-svg { margin: 8px 0 0; }
-.map-ends { display: flex; justify-content: space-between; margin: 0 4px 4px; font-size: 0.74rem; color: var(--sub); }
+.goal-row { margin: 12px 0 4px; }
+.goal-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 24px; font-size: 0.8rem; color: var(--sub); font-weight: 600; }
+.goal-top strong { font-size: 1.05rem; color: var(--ink); font-weight: 800; }
+.goal-bar { position: relative; height: 16px; border-radius: 999px; background: var(--track); margin-right: 18px; }
+.goal-fill { display: block; height: 100%; border-radius: 999px; background: var(--mid); transition: width 0.5s ease; }
+.goal-pet { position: absolute; top: -21px; width: 34px; height: 34px; pointer-events: none; }
+.goal-star { position: absolute; right: -18px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border-radius: 50%; background: var(--track); color: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 3px var(--card); }
+.goal-star svg { width: 18px; height: 18px; }
+.goal-star.on { background: var(--ink); }
 .tl-next { list-style: none; margin: 10px 0 0; padding: 0; }
 .tl-next li { position: relative; display: flex; align-items: center; gap: 12px; padding: 13px 0; }
 .tl-next li::before { content: ''; position: absolute; left: 19px; top: 0; bottom: 0; width: 2px; background: var(--track); }

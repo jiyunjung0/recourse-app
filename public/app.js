@@ -396,12 +396,12 @@
         return d < 0 ? '밀림' : (d === 0 ? '오늘' : (d === 1 ? '내일' : d + '일 뒤'));
     }
     function subjectMap(group, examDate, name, withList) {
-        var start = group.reduce(function (min, i) { var c = i.e.created || today; return c < min ? c : min; }, today);
-        var D = Math.max(2, Course.daysBetween(start, examDate));
-        var offset = Math.max(0, Math.min(D, Course.daysBetween(start, today)));
-        var W = 340, H = 66, padL = 12, padR = 14, y = 50;
-        function x(d) { return padL + d / D * (W - padL - padR); }
-
+        // 캐릭터는 복습을 끝낼 때마다 앞으로 간다 (날짜가 아니라 끝낸 복습의 비율)
+        var total = 0, finished = 0;
+        var mockItems = mocksOf(groupKey(group[0].e), group.map(function (i) { return i.e; })).items;
+        group.forEach(function (i) { i.st.items.forEach(function (r) { total++; if (r.state === 'done') finished++; }); });
+        mockItems.forEach(function (m) { total++; if (m.state === 'done') finished++; });
+        var progress = total ? finished / total : 0;
         var events = {};
         group.forEach(function (i) {
             i.st.items.forEach(function (r) {
@@ -410,28 +410,35 @@
                 if (r.state === 'missed') ev.state = 'missed';
             });
         });
-        mocksOf(groupKey(group[0].e), group.map(function (i) { return i.e; })).items.forEach(function (m) {
+        mockItems.forEach(function (m) {
             if (m.state === 'done') return;
             events[m.date] = { date: m.date, big: true, state: m.state };
         });
         var upcoming = Object.keys(events).sort().map(function (k) { return events[k]; });
 
-        var svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': name + ' 복습 진행: 시작 ' + md(start) + ', 목표일 ' + md(examDate) + ', 앞으로 복습 ' + upcoming.length + '번' });
-        svg.setAttribute('class', 'course-svg');
-        svg.appendChild(svgEl('rect', { x: padL, y: y - 5, width: W - padL - padR, height: 10, rx: 5, fill: 'var(--track)' }));
-        if (offset > 0) svg.appendChild(svgEl('rect', { x: padL, y: y - 5, width: Math.max(10, x(offset) - padL), height: 10, rx: 5, fill: 'var(--mid)' }));
-        // 목표일 깃발
-        var fx = x(D);
-        svg.appendChild(svgEl('line', { x1: fx, x2: fx, y1: y - 24, y2: y + 5, stroke: 'var(--ink)', 'stroke-width': 1.8, 'stroke-linecap': 'round' }));
-        svg.appendChild(svgEl('path', { d: 'M' + fx + ' ' + (y - 24) + ' h-12 l3.6 5 l-3.6 5 h12 z', fill: 'var(--ink)' }));
-        if (window.Runner) svg.appendChild(Runner.make(Math.max(24, Math.min(x(offset), fx - 34)), y - 18, 1.05));
-
+        // 듀오링고식 목표 줄: 끝낸 복습 / 전체 복습 수를 굵은 막대로 보여 준다. 캐릭터는 복습을 끝낼 때마다 막대 위를 앞으로 간다
         var box = el('div', 'course-map');
-        box.appendChild(svg);
-        var ends = el('p', 'map-ends');
-        ends.appendChild(el('span', '', md(start) + ' 시작'));
-        ends.appendChild(el('span', '', md(examDate) + ' 목표일'));
-        box.appendChild(ends);
+        var goal = el('div', 'goal-row');
+        goal.setAttribute('role', 'img');
+        goal.setAttribute('aria-label', name + ' 복습 목표: ' + total + '번 중 ' + finished + '번 완료');
+        var top = el('div', 'goal-top');
+        top.appendChild(el('span', '', '복습 목표'));
+        top.appendChild(el('strong', '', finished + ' / ' + total));
+        goal.appendChild(top);
+        var track = el('div', 'goal-bar');
+        var fill = el('span', 'goal-fill');
+        fill.style.width = Math.max(progress * 100, finished ? 6 : 0) + '%';
+        track.appendChild(fill);
+        var pet = el('img', 'goal-pet');
+        pet.src = 'icons/' + Mascot.get(window.RECOURSE_CHARACTER) + '.svg';
+        pet.alt = ''; pet.width = 34; pet.height = 34;
+        pet.style.left = 'calc(' + Math.max(progress * 100, 4) + '% - 17px)';
+        track.appendChild(pet);
+        var star = el('i', 'goal-star' + (total && finished === total ? ' on' : ''));
+        star.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6l2.5 5.2 5.7.8-4.1 4 1 5.7L12 16.6 6.9 19.3l1-5.7-4.1-4 5.7-.8z" fill="currentColor"/></svg>';
+        track.appendChild(star);
+        goal.appendChild(track);
+        box.appendChild(goal);
 
         if (withList && upcoming.length) {
             var ol = el('ol', 'tl-next');
@@ -454,16 +461,16 @@
                 more.appendChild(el('span', 'tl-main')).appendChild(el('em', '', '이후 복습 ' + (upcoming.length - 3) + '번'));
                 ol.appendChild(more);
             }
-            var goal = el('li', 'goal');
+            var goalLi = el('li', 'goal');
             var flag = el('span', 'tl-mark');
             flag.appendChild(el('b', 'tl-flag', '목표'));
-            goal.appendChild(flag);
+            goalLi.appendChild(flag);
             var gm = el('span', 'tl-main');
             gm.appendChild(el('strong', '', mdw(examDate)));
             gm.appendChild(el('em', '', '목표일'));
-            goal.appendChild(gm);
-            goal.appendChild(el('span', 'tl-when', whenText(examDate)));
-            ol.appendChild(goal);
+            goalLi.appendChild(gm);
+            goalLi.appendChild(el('span', 'tl-when', whenText(examDate)));
+            ol.appendChild(goalLi);
             box.appendChild(ol);
         }
         return box;
@@ -1643,7 +1650,9 @@
         notice('');
         ReadAd.track(e.sample ? 'report_preview' : 'report_open', e.sample ? '' : token, 'app;round=' + (st.current.index + 1));
         show('session');
-        runStep();
+        // 처음 복습은 읽고 나서 문제를 풀고, 그다음부터는 문제를 먼저 푼 뒤 틀린 부분을 다시 읽는다
+        if (S.first && S.steps[0] === 'quiz' && (S.notes.length || S.headlines.length)) screenRead();
+        else runStep();
     }
 
     function startPreview(token) {
