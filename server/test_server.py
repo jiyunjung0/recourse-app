@@ -418,6 +418,61 @@ class CopyRetryTest(unittest.TestCase):
             self.assertEqual(len(fake.calls), 1)
 
 
+class EssayRetryTest(unittest.TestCase):
+    """서술형 채점 항목이 근거 밖 낱말 때문에 원문으로 바뀐 것이 많으면, 근거를 바로잡아 한 번 더 쓰게 한다."""
+    TEXT = [
+        '학습률이 너무 크면 손실이 진동하거나 발산한다.',
+        '학습률이 너무 작으면 수렴이 매우 느려진다.',
+        '층이 깊어지면 작은 미분값이 계속 곱해져 기울기가 사라진다.',
+        '렐루는 양수 구간에서 기울기가 항상 1이라서 기울기 소실이 덜하다.',
+        '시그모이드는 입력이 클수록 기울기가 0에 가까워진다.',
+    ]
+    SENTENCES = verify.split_sentences('\n'.join(TEXT))
+    QUESTION = '학습률이 지나치게 크거나 작을 때 학습이 어떻게 달라지며 그 이유는 무엇인가?'
+
+    def output(self, items):
+        essay = {'type': 'explain', 'question': self.QUESTION, 'items': items}
+        return json.dumps({'essays': [essay]}, ensure_ascii=False)
+
+    MIXED = [{'text': '크면 손실이 흔들리다 발산', 'refs': [1]}, {'text': '작으면 손실이 줄지 않음', 'refs': [2]},
+             {'text': '렐루는 기울기 소실이 덜함', 'refs': [1]}, {'text': '작은 미분값이 곱해짐', 'refs': [4]}]
+    CLEAN = [{'text': '크면 손실이 흔들리다 발산', 'refs': [1]}, {'text': '작으면 수렴 속도가 느림', 'refs': [2]},
+             {'text': '작은 미분값이 곱해짐', 'refs': [3]}, {'text': '렐루는 양수에서 기울기가 일정', 'refs': [4]}]
+
+    def test_stats_count_items_replaced_by_source_sentences(self):
+        mixed = verify.verify(self.SENTENCES, json.loads(self.output(self.MIXED)))
+        clean = verify.verify(self.SENTENCES, json.loads(self.output(self.CLEAN)))
+        self.assertEqual(verify.essay_stats(mixed), (4, 3))
+        self.assertEqual(verify.essay_stats(clean), (4, 0))
+
+    def test_replaced_items_get_one_more_try_and_the_rewritten_answer_is_used(self):
+        fake = Fake(self.output(self.MIXED), self.output(self.CLEAN))
+        result, reason, tried = server_app.run_model(fake, self.SENTENCES, 'concept', '딥러닝')
+        self.assertEqual((reason, tried, len(fake.calls)), ('', 2, 2))
+        self.assertEqual(verify.essay_stats(result), (4, 0))
+        self.assertIn(generator.ESSAY_NOTE, fake.calls[1][-1]['content'])
+
+    def test_a_clean_first_answer_is_asked_only_once(self):
+        fake = Fake(self.output(self.CLEAN))
+        self.assertEqual(server_app.run_model(fake, self.SENTENCES, 'concept', '딥러닝')[2], 1)
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_it_keeps_the_first_answer_when_the_second_is_no_better_or_fails(self):
+        for second in [self.output(self.MIXED), ProviderBroken()]:
+            fake = Fake(self.output(self.MIXED), second)
+            result, reason, tried = server_app.run_model(fake, self.SENTENCES, 'concept', '딥러닝')
+            self.assertEqual((reason, tried, verify.essay_stats(result)), ('', 2, (4, 3)))
+
+    def test_too_few_items_are_not_judged_by_ratio(self):
+        few = self.MIXED[:3]
+        fake = Fake(self.output(few))
+        self.assertEqual(server_app.run_model(fake, self.SENTENCES, 'concept', '딥러닝')[2], 1)
+
+    def test_the_retry_note_asks_for_refs_and_short_items(self):
+        for phrase in ('refs에 모두 넣고', '원문 문장을 그대로 옮기지 않는다'):
+            self.assertIn(phrase, generator.ESSAY_NOTE)
+
+
 class ProviderBroken:
     name = 'broken'
 

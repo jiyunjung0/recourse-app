@@ -56,6 +56,8 @@ JOB_TTL = 900            # 끝난 작업을 지우기까지의 시간(초)
 MAX_ATTEMPTS = 2         # 모델 하나에 묻는 횟수 (처음 + 실패했을 때 한 번 더)
 COPY_RETRY_AT = 0.5      # 정리 문장 중 원문을 옮긴 것이 이 비율을 넘으면 구조로 다시 정리하게 한다
 GAP_EXTRA = {'notes': 3, 'essays': 1, 'quiz': 10, 'judges': 2}      # 빠진 범위를 채우느라 단원의 최대 개수를 넘기는 한도
+ESSAY_RETRY_AT = 0.25    # 서술형 채점 항목 중 원문으로 바뀐 것이 이 비율을 넘으면, 항목의 근거를 바로잡아 다시 쓰게 한다
+ESSAY_MIN_ITEMS = 4      # 채점 항목이 이보다 적으면 비율을 따지지 않는다
 COPY_MIN_POINTS = 4      # 정리 문장이 이보다 적으면 비율을 따지지 않는다
 TIME_BUDGET = 55         # 초. 이만큼 지났으면 AI를 더 부르지 않고 Kiwi로 만든다 (API를 쓸 때)
 OPEN_PER_MINUTE = 15     # 접근 코드 없이 열 때, 한 사용자가 1분에 보낼 수 있는 요청 수
@@ -151,11 +153,18 @@ def run_model(backend, sentences, material_type, subject, deadline=None):
             if result['quiz'] or any(verify.written_points(result)):
                 total, copied = verify.copy_stats(result)
                 ratio = copied / total if total else 0
-                if best is None or ratio < best[0]:
-                    best = (ratio, result)
-                if total < COPY_MIN_POINTS or ratio <= COPY_RETRY_AT:
+                items, replaced = verify.essay_stats(result)
+                essay_ratio = replaced / items if items else 0
+                copy_wrong = total >= COPY_MIN_POINTS and ratio > COPY_RETRY_AT
+                essay_wrong = items >= ESSAY_MIN_ITEMS and essay_ratio > ESSAY_RETRY_AT
+                score = (ratio if total >= COPY_MIN_POINTS else 0) + (essay_ratio if items >= ESSAY_MIN_ITEMS else 0)
+                # 덜 옮긴 쪽을 쓴다. 단 서술형 문제가 둘 넘게 줄어든 쪽은 범위가 좁아지므로 쓰지 않는다
+                if best is None or (score < best[0] and len(result['essays']) + 2 > len(best[1]['essays'])):
+                    best = (score, result)
+                if not copy_wrong and not essay_wrong:
                     break
-                reason, note = 'copied', generator.COPY_NOTE
+                reason = 'copied'
+                note = ' '.join(n for n, wrong in ((generator.COPY_NOTE, copy_wrong), (generator.ESSAY_NOTE, essay_wrong)) if wrong)
             else:
                 reason, note = 'nothing_passed', generator.RETRY_NOTE
         messages = generator.retry_messages(base, text, note)

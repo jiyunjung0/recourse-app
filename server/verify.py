@@ -510,6 +510,12 @@ def check_judges(sentences, value, limit):
     return out, rejected
 
 
+def essay_stats(result):
+    """서술형 채점 항목 중 원문 문장으로 바뀌었거나 원문을 거의 옮긴 것. (전체 수, 그런 항목 수)"""
+    items = [i for essay in result.get('essays', []) for i in essay['items']]
+    return len(items), sum(bool(i.get('verbatim') or i.get('copy')) for i in items)
+
+
 def copy_stats(result):
     """복습 정리 문장 중 원문을 그대로 옮긴 것. (전체 수, 옮긴 수) 원문으로 바뀐 문장도 옮긴 것으로 센다."""
     total = copied = 0
