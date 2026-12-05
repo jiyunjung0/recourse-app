@@ -671,8 +671,7 @@
         var row = button('row course-row', undefined, function () { openSubject(groupKey(first.e)); });
         row.appendChild(icon('folder'));
         var main = el('span', 'row-main');
-        var also = (shown || []).indexOf(groupKey(first.e)) >= 0;
-        main.appendChild(el('strong', '', first.e.subject + (also ? ' (다른 단원 ' : ' (단원 ') + countUnits(list) + '개)'));
+        main.appendChild(el('strong', '', first.e.subject));
         main.appendChild(el('span', 'row-sub', text));
         row.appendChild(main);
         row.appendChild(el('span', 'cc-dday', ddayText(first.st.examIn)));
@@ -1110,8 +1109,6 @@
         body.appendChild(edit);
 
         var manage = el('div', 'list');
-        if (e.group && courseFrom !== 'subject') manage.appendChild(button('row action', e.subject + ' 과목의 단원 목록', function () { openSubject(groupKey(e)); }));
-        if (canAddUnit(it)) manage.appendChild(button('row action', '이 과목에 공부한 단원 추가', function () { openAddUnit(e.token); }));
         // 어려운 단원: 남은 복습 날짜를 더 촘촘하게 다시 잡는다 (오늘 할 복습이 있으면 그것부터)
         if (!e.sample && it.st.kind !== 'due' && it.st.examIn >= Course.MIN_DENSE_DAYS) manage.appendChild(button('row action', '어려워서 재복습 (일정 촘촘하게)', function () {
             var skip = {};
@@ -1123,9 +1120,8 @@
             render();
             window.scrollTo(0, 0);
         }));
-        // 오늘 복습할 코스는 문제를 먼저 풀어야 하므로 읽을거리를 두지 않는다
-        if (it.st.kind !== 'due') manage.appendChild(button('row action', it.notes.length ? '복습 정리 보기' : '읽을거리 보기', function () { startPreview(e.token); }));
-        manage.appendChild(button('row action', it.st.kind === 'finished' ? '새 목표일 정해 다시 쓰기' : '과목명·목표일 바꾸기', function () {
+        // 과목명·목표일 바꾸기는 과목 화면에 있다. 여기에는 지난 코스를 다시 쓰는 버튼만 둔다
+        if (it.st.kind === 'finished') manage.appendChild(button('row action', '새 목표일 정해 다시 쓰기', function () {
             edit.hidden = false;
             edit.scrollIntoView({ block: 'center' });
         }));
@@ -1137,11 +1133,8 @@
             else show('materials');
             render();
         }
-        manage.appendChild(button('row action quiet', e.group || siblings.length > 1 ? '이 단원만 지우기' : '이 기기에서 지우기', function () {
+        manage.appendChild(button('row action quiet', '이 단원 지우기', function () {
             removeAll([e], '이 기기에서 "' + courseTitle(e) + '" 자료와 복습 일정을 삭제하시겠습니까?');
-        }));
-        if (siblings.length > 1) manage.appendChild(button('row action quiet', '이 과목의 단원 ' + countUnits(siblings) + '개 모두 지우기', function () {
-            removeAll(membersOf(e), '"' + e.subject + '"의 단원 ' + countUnits(siblings) + '개와 복습 기록을 모두 삭제하시겠습니까?', true);
         }));
         body.appendChild(manage);
         return true;
