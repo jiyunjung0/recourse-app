@@ -1,0 +1,35 @@
+"""
+샘플 단원 5개를 더 만든다 (과목 2개, 단원 6개를 채우는 데 쓴다. 첫 단원은 build_sample.py 가 만든다).
+
+원문은 이 도구에서 직접 쓴 글이며 강의 자료가 아니다. 정리·서술형·O/X·빈칸은 앱이 쓰는 AI 서버에서 받았고,
+서버가 원문 확인(server/verify.py)을 이미 통과시킨 것만 담는다. 받은 결과는 JSON 파일(--from 폴더)로 두고 이 도구가 한 파일로 묶는다.
+
+  python tools/build_sample_more.py --from <out_0.json ... out_4.json 이 있는 폴더>
+"""
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TARGET = ROOT / 'public' / 'sample-more.js'
+KEYS = ['headlines', 'notes', 'essays', 'judges', 'quiz', 'maths']
+
+
+def main():
+    src = Path(sys.argv[sys.argv.index('--from') + 1])
+    units = []
+    for f in sorted(src.glob('out_*.json')):
+        d = json.loads(f.read_text(encoding='utf-8'))
+        r = d['result']
+        if not r.get('ok'):
+            raise SystemExit(f'{f.name}: 만들지 못했다')
+        gen = {k: r.get(k, []) for k in KEYS}
+        gen['headlines'] = []
+        units.append({'subject': d['subject'], 'unit': d['unit'], 'material': d['material'], 'generated': gen})
+    TARGET.write_text('/* 샘플 단원(나머지 5개). tools/build_sample_more.py 가 만든다. 직접 고치지 않는다. */\n'
+                      'window.RecourseSamples = ' + json.dumps(units, ensure_ascii=False, indent=1) + ';\n', encoding='utf-8', newline='\n')
+    print('만들었다:', TARGET, len(units), '개 단원')
+
+
+if __name__ == '__main__':
+    main()
