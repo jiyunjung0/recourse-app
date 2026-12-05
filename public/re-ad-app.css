@@ -1,22 +1,23 @@
 /*
  리코스 앱 화면. 휴대폰 우선.
  화면 배치: 아래 탭 4개(오늘·일정·연습·설정), 새 코스는 떠 있는 버튼, 복습과 새 코스는 전체 화면(아래 고정 버튼).
- 색 조합: 거의 흰 바탕 + 차분한 파스텔 보라 한 계열. 과목마다 다른 색을 쓰지 않는다. 주황은 테마색으로 쓰지 않는다.
+ 색 조합: 흰 바탕 + 검정 글자와 버튼. 과목마다 다른 연한 파스텔 색(app.js SUBJECT_COLORS)이 그 과목의 점·선·진행 막대에만 들어간다.
+ 주황·산호색은 쓰지 않는다.
  놓친 일정은 점선과 "놓침" 글자로 표시한다 (색만으로 구분하지 않는다).
 */
 :root {
 	--card: #ffffff;
-	--ok: #625a86;
-	--warn: #a9a5b5;
-	--warn-ink: #625e70;
-	--warn-soft: #f1f0f4;
-	--paper: #fafafc; --paper-rgb: 250, 250, 252;
-	--ink: #34323d; --ink-rgb: 52, 50, 61;
-	--sub: #6c6979; --line: #e9e8ef; --soft: #f2f1f7;
+	--ok: #2b2b30;
+	--warn: #a3a3aa;
+	--warn-ink: #5c5c64;
+	--warn-soft: #f1f1f3;
+	--paper: #fafafa; --paper-rgb: 250, 250, 250;
+	--ink: #1f1f23; --ink-rgb: 31, 31, 35;
+	--sub: #686870; --line: #e8e8ec; --soft: #f3f3f5;
 	/* accent: 글자와 아이콘, mid: 선과 점, pastel: 버튼처럼 넓은 면 (그 위의 글자는 on) */
-	--accent: #5f548a; --accent-rgb: 95, 84, 138; --accent-soft: rgba(138, 126, 184, 0.13);
-	--mid: #8a80b3; --pastel: #d8d3ea; --on: #2f2850;
-	--highlight: #d6d0e8; --track: #e9e7f1; --pin: #cbc6dd; --bar-from: #bdb5da;
+	--accent: #1f1f23; --accent-rgb: 31, 31, 35; --accent-soft: rgba(31, 31, 35, 0.07);
+	--mid: #5a5a62; --pastel: #e7e7eb; --on: #1f1f23;
+	--highlight: #e3e3e8; --track: #ececf0; --pin: #c9c9d0; --bar-from: #8c8c95;
 }
 :root {
 	--tabbar-h: 64px;
@@ -87,9 +88,9 @@ body[data-view="today"] .app-main, body[data-view="materials"] .app-main { paddi
 .btn {
 	display: inline-flex; align-items: center; justify-content: center;
 	min-height: 52px; padding: 0 22px;
-	color: var(--on); border: 0; border-radius: 15px;
+	color: #ffffff; border: 0; border-radius: 15px;
 	font-weight: 800; font-size: 1rem; text-decoration: none;
-	background: var(--pastel);
+	background: var(--ink);
 	box-shadow: 0 4px 12px rgba(var(--accent-rgb), 0.14);
 	transition: transform 0.12s ease, box-shadow 0.2s ease;
 }

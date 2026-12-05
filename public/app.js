@@ -475,6 +475,9 @@
     function courseCard(it, inDetail, group) {
         var e = it.e, st = it.st;
         var card = el('article', 'course-card ' + st.kind);
+        // 과목마다 다른 연한 색은 이 카드의 지도·점·막대에만 쓴다
+        card.style.setProperty('--mid', subjectColor(groupKey(e)));
+        card.style.setProperty('--bar-from', subjectColor(groupKey(e)));
 
         var head = el('div', 'cc-head');
         var name = el('div', 'cc-name');
@@ -638,6 +641,7 @@
     function courseRow(it, unitOnly) {
         var st = it.st;
         var row = button('row course-row', undefined, function () { openCourse(it.e.token); });
+        row.style.setProperty('--mid', subjectColor(groupKey(it.e)));
         row.appendChild(icon('file'));
         var main = el('span', 'row-main');
         main.appendChild(el('strong', '', unitOnly && it.e.unit ? (typeof unitOnly === 'string' ? unitOnly : unitLabel(it.e)) : courseTitle(it.e)));
@@ -1266,6 +1270,8 @@
         }
 
         var head = el('article', 'course-card');
+        head.style.setProperty('--mid', subjectColor(sub.id));
+        head.style.setProperty('--bar-from', subjectColor(sub.id));
         var top = el('div', 'cc-head');
         var name = el('div', 'cc-name subject-name');
         name.appendChild(icon('folder'));
@@ -2538,7 +2544,7 @@
         var results = [];
         function one(i, waited) {
             if (i >= parts.length) return Promise.resolve({ results: results });
-            var which = parts.length > 1 ? '묶음 ' + (i + 1) + ' / ' + parts.length + ' · ' : '';
+            var which = parts.length > 1 ? '자료를 나눠 읽는 중 (' + (i + 1) + '/' + parts.length + ') · ' : '';
             if (!state) { results.push({ reason: '' }); return one(i + 1); }
             var doing = which + (state.backend === 'ai' ? 'AI가 복습 정리와 문제를 만들고 있습니다.' : '읽을거리와 문제를 만들고 있습니다.');
             say(doing);
@@ -2584,6 +2590,90 @@
         var quiz = Slides.englishQuiz(Headlines.sentences(entry.material), Slides.MAX_CARDS);
         if (!quiz.length) return;
         entry.generated = Object.assign({ headlines: [], notes: [], essays: [] }, g || {}, { quiz: quiz });
+    }
+
+    /*
+     긴 자료는 서버가 한 번에 받는 글자 수 때문에 나눠서 만들지만, 사용자에게는 단원 하나다.
+     나눠 만든 결과를 하나로 합쳐 단원 하나의 문제 은행으로 쓴다. 복습 회차마다 이 은행에서
+     틀린 문제와 아직 안 푼 문제를 골라 모의고사처럼 낸다.
+    */
+    var LIST_KEYS = ['headlines', 'quiz', 'notes', 'essays', 'judges', 'maths'];
+    function mergeGenerated(list) {
+        var out = {}, seen = Object.create(null);
+        LIST_KEYS.forEach(function (k) {
+            out[k] = [];
+            list.forEach(function (g) {
+                (g && g[k] || []).forEach(function (x) {
+                    var key = k === 'quiz' ? 'q|' + Course.questionKey(x) : (k === 'headlines' ? 'h|' + (typeof x === 'string' ? x : JSON.stringify(x)) : '');
+                    if (key) { if (seen[key]) return; seen[key] = true; }
+                    out[k].push(x);
+                });
+            });
+        });
+        if (!out.maths.length) delete out.maths;
+        return out;
+    }
+    // generateParts의 결과(부분마다 하나)를 applyResult가 받는 모양 하나로 합친다
+    function mergeResults(results) {
+        var ok = results.filter(function (r) { return r.data; });
+        if (!ok.length) return results[0] || { reason: '' };
+        var rej = { headlines: [], quiz: [], notes: [], essays: [], judges: [], maths: [] };
+        var data = mergeGenerated(ok.map(function (r) { return r.data; }));
+        var filled = { headlines: 0, quiz: 0 };
+        ok.forEach(function (r) {
+            Object.keys(rej).forEach(function (k) { rej[k] = rej[k].concat((r.data.rejected || {})[k] || []); });
+            filled.headlines += ((r.data.topped_up || {}).headlines) || 0;
+            filled.quiz += ((r.data.topped_up || {}).quiz) || 0;
+        });
+        data.rejected = rej;
+        data.topped_up = filled;
+        data.mode = ok.some(function (r) { return r.data.mode === 'ai'; }) ? 'ai' : ok[0].data.mode;
+        data.model = ok[0].data.model;
+        data.ms = ok.reduce(function (s, r) { return s + (r.data.ms || 0); }, 0);
+        data.fallback = ok.map(function (r) { return r.data.fallback; }).filter(Boolean)[0] || '';
+        return { data: data };
+    }
+
+    /*
+     예전 버전은 긴 자료를 "단원 1 1/6 … 6/6"처럼 여러 단원으로 나눠 저장했다.
+     빠짐없이 모인 묶음은 열 때 한 번 단원 하나로 합친다. 푼 기록과 틀린 문제 기록은 그대로 옮긴다.
+    */
+    function mergeLegacyParts() {
+        var all = ReadAd.listEntries();
+        var by = {};
+        all.forEach(function (e) {
+            var p = partOf(e);
+            if (p) (by[groupKey(e) + '\n' + p.base + '\n' + p.n] = by[groupKey(e) + '\n' + p.base + '\n' + p.n] || []).push({ e: e, i: p.i, n: p.n, base: p.base });
+        });
+        Object.keys(by).forEach(function (k) {
+            var got = by[k].sort(function (a, b) { return a.i - b.i; });
+            var n = got[0].n, seen = {};
+            got.forEach(function (g) { seen[g.i] = true; });
+            if (got.length !== n || Object.keys(seen).length !== n) return;
+            var list = got.map(function (g) { return g.e; });
+            // 가장 많이 진행한 일정을 남긴다
+            var best = list.reduce(function (a, b) {
+                var da = a.plan.filter(function (r) { return r.doneOn; }).length, db = b.plan.filter(function (r) { return r.doneOn; }).length;
+                return db > da ? b : a;
+            });
+            var first = Object.assign({}, list[0]);
+            first.unit = got[0].base.slice(0, 40);
+            first.material = list.map(function (e) { return e.material; }).join('\n');
+            first.plan = best.plan;
+            first.sessions = list.reduce(function (s, e) { return s + (e.sessions || 0); }, 0);
+            first.reruns = Math.max.apply(null, list.map(function (e) { return e.reruns || 0; }));
+            first.memory = {};
+            list.forEach(function (e) { Object.assign(first.memory, e.memory || {}); });
+            first.mode = list.some(function (e) { return e.mode === 'ai'; }) ? 'ai' : list[0].mode;
+            first.rejected = list.reduce(function (s, e) { return s + (e.rejected || 0); }, 0);
+            first.dismissed = [].concat.apply([], list.map(function (e) { return e.dismissed || []; }));
+            if (!first.dismissed.length) delete first.dismissed;
+            var gens = list.map(function (e) { return e.generated; });
+            if (gens.every(Boolean)) first.generated = mergeGenerated(gens);
+            else if (gens.some(Boolean)) delete first.generated;   // 일부만 AI로 만들어졌으면 자료 전체를 규칙으로 다시 읽는다
+            save(first);
+            list.slice(1).forEach(function (e) { ReadAd.deleteLocalEntry(e.token); });
+        });
     }
 
     // 서버(또는 규칙 방식)의 결과를 저장 항목에 옮긴다. AI 없이 만들었으면 이유를 돌려준다
@@ -2659,27 +2749,24 @@
             if (!again) return failAdd('단원을 붙일 과목을 찾지 못했습니다.');
             var group = target;
             var baseName = unitName || '단원 ' + (again.members.length + 1);
+            // 단원은 하나다. 나눠서 만든 결과는 하나로 합쳐 복습 회차마다 이 문제 은행에서 고른다
+            var merged = mergeResults(done.results);
+            var failed = done.results.filter(function (r) { return !r.data; }).length;
+            var entry = {
+                token: ReadAd.uid(), subject: subject, type: type, material: text, exam_date: exam, created: today,
+                plan: Course.createPlan(today, exam, pendingLoad()), memory: {}, sessions: 0, mode: 'rule', group: group,
+                unit: baseName.slice(0, 40)
+            };
             var reasons = [];
-            // 같은 날 복습이 몰리지 않게, 이미 잡힌 복습(큰 자료의 앞 묶음 포함)이 적은 날로 나눈다
-            var load = pendingLoad();
-            var made = parts.map(function (part, i) {
-                var plan = Course.createPlan(today, exam, load);
-                Course.addLoad(load, plan, today);
-                var entry = {
-                    token: ReadAd.uid(), subject: subject, type: type, material: part, exam_date: exam, created: today,
-                    plan: plan, memory: {}, sessions: 0, mode: 'rule'
-                };
-                entry.group = group;
-                entry.unit = (parts.length > 1 ? baseName + ' ' + (i + 1) + '/' + parts.length : baseName).slice(0, 40);
-                var reason = applyResult(entry, done.results[i]);
-                if (reason) reasons.push(reason);
-                freezeEnglishQuiz(entry);
-                save(entry);
-                return entry;
-            });
-            // 하나라도 저장되지 않으면 반쯤 만든 상태를 남기지 않는다
-            if (made.some(function (entry) { return !findEntry(entry.token); })) {
-                made.forEach(function (entry) { ReadAd.deleteLocalEntry(entry.token); });
+            var reason = applyResult(entry, merged);
+            if (reason) reasons.push(reason);
+            else if (failed && merged.data) reasons.push('일부 구간은 AI 없이 만들었습니다');
+            freezeEnglishQuiz(entry);
+            save(entry);
+            var made = [entry];
+            // 저장되지 않았으면 반쯤 만든 상태를 남기지 않는다
+            if (!findEntry(entry.token)) {
+                ReadAd.deleteLocalEntry(entry.token);
                 return failAdd('이 브라우저에 저장하지 못했습니다. 저장 공간이 모자라거나 비공개 창일 수 있습니다.');
             }
             // 단원 묶음 이전에 만든 코스는 이번에 과목의 첫 단원이 된다
@@ -2692,9 +2779,7 @@
             ReadAd.track('material_added', made[0].token, 'mode=' + made[0].mode + ';parts=' + made.length);
             removeSamples();
             var tokens = made.map(function (entry) { return entry.token; });
-            var message = !reasons.length ? '' : (made.length > 1
-                ? '묶음 ' + made.length + '개 중 ' + reasons.length + '개는 AI 없이 만들었습니다 (' + reasons[0] + '). '
-                : reasons[0] + '. 이번 단원은 AI 없이 만들었습니다. ');
+            var message = !reasons.length ? '' : reasons[0] + '. ';
             resetAddForm(true);
             // 다른 화면에서 복습 중이면 끌어오지 않고 오늘 화면에 알림만 남긴다
             if (current === 'add') {
@@ -2702,7 +2787,7 @@
                 render();
                 showReady(tokens, message, true);
             } else {
-                notice(message + '복습 단원 ' + made.length + '개를 만들었습니다.');
+                notice(message + '단원을 만들었습니다.');
                 render();
             }
         }).catch(function () {
@@ -2728,8 +2813,6 @@
         head.appendChild(el('p', '', (many ? e.subject : courseTitle(e)) + ' · 목표일 ' + mdw(e.exam_date) + ' · D-' + it.st.examIn));
         body.appendChild(head);
         if (message) body.appendChild(el('p', 'notice', message.trim()));
-        if (many) body.appendChild(el('p', 'notice', '자료가 길어 ' + made.length + '묶음으로 나눴습니다. 묶음마다 일정이 있고, 복습일에는 모두 합쳐 '
-            + totalSize(made) + '문제입니다. 묶음 하나씩 나눠 풀 수 있습니다.'));
 
         var map = el('div', 'card');
         map.appendChild(courseMap(it));
@@ -3212,5 +3295,6 @@
     updateCount();
     restoreDraft();
     ReadAd.trackVisitOnce();
+    mergeLegacyParts();
     render();
 })();
