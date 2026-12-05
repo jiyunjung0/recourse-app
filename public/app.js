@@ -57,6 +57,34 @@
     // ---------- 과목과 단원 ----------
     // 저장 항목 하나 = 단원 하나(큰 자료면 한 묶음). 단원마다 일정이 따로 있고, group이 같으면 한 과목이다
     function courseTitle(e) { return e.unit ? e.subject + ' · ' + e.unit : e.subject; }
+
+    /*
+     과목은 폴더, 단원은 그 안의 파일로 보이게 한다. 과목 줄에는 폴더 아이콘, 단원 줄에는 문서 아이콘을 붙이고,
+     화면 위쪽에는 "과목 › 단원" 경로를 보여 준다.
+    */
+    var ICON_PATH = {
+        folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>',
+        file: '<path d="M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M14 3v5h5"/>'
+    };
+    function icon(kind) {
+        var s = el('span', 'ico ico-' + kind);
+        s.setAttribute('aria-hidden', 'true');
+        s.innerHTML = '<svg viewBox="0 0 24 24" focusable="false">' + ICON_PATH[kind] + '</svg>';
+        return s;
+    }
+    // unit이 없으면 과목만 보여 준다. unitText는 "새 단원"처럼 아직 이름이 없는 경우의 글
+    function crumb(subject, unitText) {
+        var box = el('div', 'crumb');
+        box.setAttribute('aria-label', unitText ? '과목 ' + subject + ', 단원 ' + unitText : '과목 ' + subject);
+        box.appendChild(icon('folder'));
+        box.appendChild(el('b', '', subject));
+        if (unitText) {
+            box.appendChild(el('span', 'sep', '›'));
+            box.appendChild(icon('file'));
+            box.appendChild(el('b', '', unitText));
+        }
+        return box;
+    }
     function groupKey(e) { return e.group || e.token; }
     function membersOf(e) {
         var key = groupKey(e);
@@ -309,7 +337,7 @@
 
         var head = el('div', 'cc-head');
         var name = el('div', 'cc-name');
-        name.appendChild(el('h2', '', courseTitle(e)));
+        name.appendChild(el('h2', '', inDetail && e.unit ? e.unit : courseTitle(e)));
         if (e.sample) name.appendChild(el('span', 'cc-tag', '샘플'));
         head.appendChild(name);
         head.appendChild(el('span', 'cc-dday', st.examIn > 0 ? 'D-' + st.examIn : (st.examIn === 0 ? 'D-DAY' : '종료')));
@@ -451,11 +479,12 @@
     }
 
     // 목록 한 줄: 과목, 다음에 할 일, 회차 진행 점. 누르면 코스 상세
-    function courseRow(it) {
+    function courseRow(it, unitOnly) {
         var st = it.st;
         var row = button('row course-row', undefined, function () { openCourse(it.e.token); });
+        row.appendChild(icon('file'));
         var main = el('span', 'row-main');
-        main.appendChild(el('strong', '', courseTitle(it.e)));
+        main.appendChild(el('strong', '', unitOnly && it.e.unit ? it.e.unit : courseTitle(it.e)));
         main.appendChild(el('span', 'row-sub', rowText(it) + (st.canReplan ? ' · 놓친 복습 ' + st.missed + '회' : '')));
         var dots = el('span', 'row-dots');
         st.items.forEach(function (r) { dots.appendChild(el('i', r.state === 'done' ? 'ok' : (r.state === 'missed' ? 'miss' : (r.state === 'today' ? 'now' : '')))); });
@@ -480,6 +509,7 @@
             text = '다음 복습 ' + mdw(coming[0].st.next.date) + ' · ' + same.length + '개 · ' + totalSize(same) + '문제';
         } else text = first.st.kind === 'finished' ? '목표일이 지난 코스' : '모든 복습 완료';
         var row = button('row course-row', undefined, function () { openSubject(groupKey(first.e)); });
+        row.appendChild(icon('folder'));
         var main = el('span', 'row-main');
         var also = (shown || []).indexOf(groupKey(first.e)) >= 0;
         main.appendChild(el('strong', '', first.e.subject + (also ? ' (다른 단원 ' : ' (단원 ') + list.length + '개)'));
@@ -493,6 +523,7 @@
     // 오늘 이어서 할 복습: 누르면 바로 시작한다
     function startRow(it) {
         var row = button('row course-row', undefined, function () { startSession(it.e.token); });
+        row.appendChild(icon('file'));
         var main = el('span', 'row-main');
         main.appendChild(el('strong', '', courseTitle(it.e)));
         main.appendChild(el('span', 'row-sub', rowText(it) + ' · ' + roundSize(it) + '문제'));
@@ -555,6 +586,7 @@
         $('subjectList').innerHTML = '';
         empties.forEach(function (rec) {
             var row = button('row course-row', undefined, function () { openSubject(rec.id); });
+            row.appendChild(icon('folder'));
             var main = el('span', 'row-main');
             main.appendChild(el('strong', '', rec.name));
             main.appendChild(el('span', 'row-sub', '단원 없음 · 목표일 ' + mdw(rec.exam_date)));
@@ -788,14 +820,18 @@
             said.setAttribute('role', 'status');
             body.appendChild(said);
         }
+        body.appendChild(crumb(e.subject, e.unit || '단원 1'));
         body.appendChild(courseCard(it, true));
 
         var siblings = items.filter(function (i) { return groupKey(i.e) === groupKey(e); });
         if (siblings.length > 1) {
-            body.appendChild(el('h2', 'group-label', e.subject + '의 단원 ' + siblings.length + '개'));
-            var unitList = el('div', 'list unit-list');
+            var sibLabel = el('h2', 'group-label with-ico');
+            sibLabel.appendChild(icon('folder'));
+            sibLabel.appendChild(document.createTextNode(e.subject + '의 단원 ' + siblings.length + '개'));
+            body.appendChild(sibLabel);
+            var unitList = el('div', 'list unit-list in-folder');
             siblings.forEach(function (other) {
-                var row = courseRow(other);
+                var row = courseRow(other, true);
                 if (other.e.token === e.token) { row.classList.add('current'); row.setAttribute('aria-current', 'true'); }
                 unitList.appendChild(row);
             });
@@ -871,6 +907,7 @@
     function unitRow(it) {
         var st = it.st;
         var row = button('row course-row', undefined, function () { openCourse(it.e.token, 'subject'); });
+        row.appendChild(icon('file'));
         var main = el('span', 'row-main');
         main.appendChild(el('strong', '', it.e.unit || '단원 1'));
         main.appendChild(el('span', 'row-sub', rowText(it) + ' · ' + questionLabel(it.quiz) + (st.canReplan ? ' · 놓친 복습 ' + st.missed + '회' : '')));
@@ -959,8 +996,12 @@
 
         var head = el('article', 'course-card');
         var top = el('div', 'cc-head');
-        var name = el('div', 'cc-name');
-        name.appendChild(el('h2', '', sub.name));
+        var name = el('div', 'cc-name subject-name');
+        name.appendChild(icon('folder'));
+        var nameText = el('div');
+        nameText.appendChild(el('span', 'subject-tag', '과목'));
+        nameText.appendChild(el('h2', '', sub.name));
+        name.appendChild(nameText);
         top.appendChild(name);
         top.appendChild(el('span', 'cc-dday', ddayText(examIn)));
         head.appendChild(top);
@@ -982,8 +1023,11 @@
         else body.appendChild(el('p', 'note', examIn < 0 ? '목표일이 지났습니다. 아래에서 새 목표일을 정하면 단원을 더 넣을 수 있습니다.' : '시험까지 2일 이상 남아야 새 단원의 복습 날짜를 잡을 수 있습니다.'));
 
         if (units.length) {
-            body.appendChild(el('h2', 'group-label', '단원 ' + units.length + '개'));
-            var list = el('div', 'list unit-list');
+            var label = el('h2', 'group-label with-ico');
+            label.appendChild(icon('file'));
+            label.appendChild(document.createTextNode('이 과목의 단원 ' + units.length + '개'));
+            body.appendChild(label);
+            var list = el('div', 'list unit-list in-folder');
             units.forEach(function (it) { list.appendChild(unitRow(it)); });
             body.appendChild(list);
         }
@@ -1703,6 +1747,20 @@
         $('aSteps').hidden = true;
         $('aBack').hidden = true;
         $('addTitle').textContent = on ? '단원 추가' : '새 과목';
+        if (!on) setAddCrumb(null);
+    }
+    // 위쪽 경로: 새 과목이면 폴더 하나, 단원 추가면 "과목 › 새 단원"
+    function setAddCrumb(subjectName) {
+        var holder = $('addCrumb');
+        holder.innerHTML = '';
+        if (subjectName) holder.appendChild(crumb(subjectName, '새 단원'));
+        else {
+            var box = el('div', 'crumb');
+            box.appendChild(icon('folder'));
+            box.appendChild(el('b', '', '새 과목'));
+            box.appendChild(el('span', 'crumb-note', '단원은 이 과목 안에 넣습니다'));
+            holder.appendChild(box);
+        }
     }
     function making() { return $('addSubmit').disabled; }
     function openNewCourse() {
@@ -1730,6 +1788,7 @@
         var type = document.querySelector('input[name="aType"][value="' + sub.type + '"]');
         if (type) type.checked = true;
         setUnitMode(true);
+        setAddCrumb(sub.name);
         setStep(2);
         show('add');
     }

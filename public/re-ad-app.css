@@ -333,6 +333,26 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .e-answer { width: 100%; border: 1.5px solid var(--line); border-radius: 14px; padding: 11px 12px; font: inherit; font-size: 0.92rem; line-height: 1.65; color: var(--ink); background: var(--paper); resize: vertical; }
 .e-answer:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.15); }
 .e-guide { font-size: 0.8rem; font-weight: 700; color: var(--sub); margin: 14px 0 4px; }
+/* 과목(폴더)과 단원(파일) 구별 */
+.ico { flex: none; display: inline-flex; width: 36px; height: 36px; align-items: center; justify-content: center; border-radius: 11px; }
+.ico svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ico-folder { background: var(--accent-soft); color: var(--accent); }
+.ico-file { width: 30px; height: 30px; border-radius: 9px; background: var(--soft); color: var(--sub); }
+.ico-file svg { width: 17px; height: 17px; }
+.crumb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 2px 0 14px; padding: 8px 10px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; font-size: 0.86rem; color: var(--sub); }
+.crumb .ico { width: 26px; height: 26px; border-radius: 8px; }
+.crumb .ico svg { width: 15px; height: 15px; }
+.crumb b { color: var(--ink); font-weight: 800; }
+.crumb .sep { color: var(--pin); font-size: 1.1rem; }
+.crumb-note { font-size: 0.78rem; color: var(--sub); }
+#addCrumb:empty { display: none; }
+.subject-name { display: flex; align-items: center; gap: 10px; }
+.subject-tag { display: block; font-size: 0.72rem; font-weight: 800; color: var(--accent); letter-spacing: 0.02em; }
+.group-label.with-ico { display: flex; align-items: center; gap: 8px; }
+.group-label.with-ico .ico { width: 24px; height: 24px; border-radius: 7px; }
+.group-label.with-ico .ico svg { width: 14px; height: 14px; }
+.unit-list.in-folder { margin-left: 14px; border-left: 3px solid var(--pastel); }
+
 /* 이 문제 빼기 */
 .dismiss { margin-top: 6px; }
 .dismiss-list { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
