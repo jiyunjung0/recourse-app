@@ -12,7 +12,13 @@
     var SENTENCE_END = /[.!?。]["'”’)\]]*$/;
     var PAGE_NUMBER = /^[-–—\s]*(p\.?\s*)?\d{1,4}(\s*[\/|]\s*\d{1,4})?[-–—\s]*$/i;
 
-    // pdf.js의 글자 조각들을 화면의 줄로 묶는다
+    // 글꼴이 없어 깨진 글자(□, �)는 뜻이 없다. 줄 앞의 □는 글머리 기호일 수 있어 남긴다
+    function stripBroken(text) {
+        return String(text).replace(/�+/g, '').replace(/(\S)\s*□+\s*$/, '$1').replace(/(\S)\s+□+(?=\s)/g, '$1');
+    }
+
+    // pdf.js의 글자 조각들을 화면의 줄로 묶는다.
+    // 같은 높이에 있어도 사이가 글자 크기의 3배 넘게 벌어졌으면 다른 덩어리(그림 속 글자, 바닥글, 쪽 번호)라서 다른 줄로 나눈다
     function toLines(items) {
         var lines = [];
         var cur = null;
@@ -21,7 +27,7 @@
             var x = it.transform[4], y = it.transform[5];
             var size = Math.abs(it.transform[3]) || it.height || 10;
             if (!it.str.trim()) { if (cur) cur.space = true; return; }
-            if (!cur || Math.abs(y - cur.y) > Math.max(size, cur.size) * 0.5 || x < cur.end - size * 2) {
+            if (!cur || Math.abs(y - cur.y) > Math.max(size, cur.size) * 0.5 || x < cur.end - size * 2 || x - cur.end > Math.max(size, cur.size) * 3) {
                 cur = { text: '', y: y, x: x, end: x, size: size, space: false };
                 lines.push(cur);
             }
@@ -31,26 +37,36 @@
             cur.size = Math.max(cur.size, size);
             cur.space = false;
         });
-        lines.forEach(function (l) { l.text = l.text.replace(/\s+/g, ' ').trim(); });
-        return lines.filter(function (l) { return l.text; });
+        lines.forEach(function (l) { l.text = stripBroken(l.text.replace(/\s+/g, ' ')).trim(); });
+        return lines.filter(function (l) { return l.text && !/^[□\s]+$/.test(l.text); });
     }
 
-    // 쪽 번호와, 여러 쪽에 되풀이되는 머리글·바닥글을 뺀다 (각 쪽의 첫 줄과 끝 줄만 본다)
+    // 쪽 번호와, 여러 쪽에 되풀이되는 머리글·바닥글을 뺀다.
+    // 쪽의 맨 위나 맨 아래 높이에 있는 줄만 머리글·바닥글 후보다 (바닥글이 본문 줄과 섞여 줄의 순서가 바뀌어도 높이로 알 수 있다).
+    // 같은 글이 쪽의 중간에 되풀이되어도(그림 속 글자 등 바닥글이 아닌 자리) 쪽의 60% 넘게 나오면 되풀이 머리글로 본다
     function dropHeadersAndFooters(pages) {
         function key(t) { return t.replace(/\d+/g, '#'); }
-        function isEdge(lines, i) { return i === 0 || i === lines.length - 1; }
-        var count = {};
-        pages.forEach(function (lines) {
-            var seen = {};
-            lines.forEach(function (l, i) {
-                if (isEdge(lines, i) && !seen[key(l.text)]) { seen[key(l.text)] = 1; count[key(l.text)] = (count[key(l.text)] || 0) + 1; }
+        function edgeOf(lines) {
+            var hi = -Infinity, lo = Infinity;
+            lines.forEach(function (l) { hi = Math.max(hi, l.y); lo = Math.min(lo, l.y); });
+            return function (l) { var tol = l.size * 0.6; return l.y >= hi - tol || l.y <= lo + tol; };
+        }
+        function repeatable(t) { return t.length >= 6 && t.length <= 80 && /[A-Za-z가-힣]/.test(t); }
+        var edgeCount = {}, exactCount = {};
+        var edges = pages.map(edgeOf);
+        pages.forEach(function (lines, p) {
+            var seenEdge = {}, seenExact = {};
+            lines.forEach(function (l) {
+                if (edges[p](l) && !seenEdge[key(l.text)]) { seenEdge[key(l.text)] = 1; edgeCount[key(l.text)] = (edgeCount[key(l.text)] || 0) + 1; }
+                if (repeatable(l.text) && !seenExact[l.text]) { seenExact[l.text] = 1; exactCount[l.text] = (exactCount[l.text] || 0) + 1; }
             });
         });
         var need = Math.max(3, Math.ceil(pages.length * 0.6));
-        return pages.map(function (lines) {
-            return lines.filter(function (l, i) {
-                if (!isEdge(lines, i)) return true;
-                return !(PAGE_NUMBER.test(l.text) || count[key(l.text)] >= need);
+        return pages.map(function (lines, p) {
+            return lines.filter(function (l) {
+                var edge = edges[p](l);
+                if (edge && (PAGE_NUMBER.test(l.text) || edgeCount[key(l.text)] >= need)) return false;
+                return !(repeatable(l.text) && exactCount[l.text] >= need);
             });
         });
     }

@@ -58,6 +58,14 @@
     // 정의 없이 쓰인 수식 기호(wi's, pi's, w_i, x₂): 앞뒤 식이나 그림을 봐야 뜻이 통해서 혼자 읽히는 문제가 되지 못한다
     var LOOSE_SYMBOL = /\b[A-Za-z]i[\u2019']s\b|\b[A-Za-z]_\{?[A-Za-z0-9]|[A-Za-z][\u2080-\u209c]/;
     function hasLooseSymbol(text) { return LOOSE_SYMBOL.test(String(text)); }
+    // 글꼴이 없어 깨진 글자(□, �)를 지운다 (서버 verify.py의 _strip_broken)
+    function stripBroken(text) { return text.replace(/�+/g, '').replace(/(\S)\s+□+(?=\s|$)/g, '$1'); }
+    function plain(text) { return text.toLowerCase().replace(/[^0-9a-z가-힣]/g, ''); }
+    // 앞에서 읽은 줄들을 다시 쓴 문장인가: "Idea: (위의 제목과 같은 말)" (서버 verify.py의 is_restated)
+    function isRestated(part, previous) {
+        var body = plain(part.replace(/^[^:：]{1,24}[:：]\s*/, ''));
+        return body.length >= 12 && previous.slice(-6).map(plain).join('').indexOf(body) >= 0;
+    }
     function isBroken(part, afterFormula, beforeFormula) {
         var english = /^[A-Za-z]/.test(part);
         var terminated = TERMINATED.test(part);
@@ -78,8 +86,8 @@
             // 오래된 iOS에서도 동작하도록 lookbehind 정규식을 쓰지 않음
             var parts = line.replace(/([.!?。])\s+/g, '$1\n').split(/\n+/);
             parts.forEach(function (p, n) {
-                var c = clean(p);
-                if (c.length >= 8 && !isNoise(c) && !isBroken(c, after && n === 0, before && n === parts.length - 1)) out.push(c);
+                var c = stripBroken(clean(p)).trim();
+                if (c.length >= 8 && !isNoise(c) && !isBroken(c, after && n === 0, before && n === parts.length - 1) && !isRestated(c, out)) out.push(c);
             });
         });
         return out;

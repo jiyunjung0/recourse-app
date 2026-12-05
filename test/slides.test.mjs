@@ -160,3 +160,13 @@ test('되풀이되는 제목이나 진행용 제목은 정답이 하나로 정�
     assert.ok(!cards.some((c) => /research and design|activity/i.test(c.answer) || /research and design|activity/i.test(c.text)), JSON.stringify(cards));
     assert.ok(cards.some((c) => c.answer === 'Affordances'));
 });
+
+test('"Idea: ..." 같은 머리말은 용어가 아니라서 정답이 되는 문제를 만들지 않는다', () => {
+    const text = [
+        page(1, 'Positional Encoding', '• Idea: Add temporal information to word embedding', '• Goal: Keep the order of the words', '• Problem: Attention ignores the order of tokens',
+            '• Self-attention: every token looks at every other token in one step'),
+        page(2, 'Other slide', '• first item of the other slide', '• second item of the other slide', '• third item of the other slide', '• fourth item of the other slide'),
+    ].join('\n');
+    const answers = S.allCards(text).filter((c) => c.kind === 'term').map((c) => c.answer);
+    assert.deepEqual(answers, ['Self-attention']);
+});

@@ -43,3 +43,11 @@ test('문장 자르기: 슬라이드 글머리표(‒ ▪ ➢)는 문장에 남�
     const out = globalThis.Headlines.sentences(['‒ Lists of options that can be scrolled through', '▪ A mouse controls the cursor on the screen', '➢ Menus and icons are shown on screen'].join('\n'));
     assert.deepEqual(out, ['Lists of options that can be scrolled through', 'A mouse controls the cursor on the screen', 'Menus and icons are shown on screen']);
 });
+
+test('제목을 "Idea:" 머리말만 붙여 되풀이한 줄은 문제 문장이 되지 못한다', () => {
+    const text = 'Add temporal information to word embedding\nPositional Encoding\nIdea\nIdea: Add temporal information to word embedding Positional Encoding\nSinusoidal encodings give every position a unique vector.';
+    assert.deepEqual(H.sentences(text), ['Add temporal information to word embedding', 'Positional Encoding'.length >= 8 ? 'Positional Encoding' : '', 'Sinusoidal encodings give every position a unique vector.'].filter(Boolean));
+});
+test('깨진 글자(�, 줄 끝의 □)는 문장에서 지운다', () => {
+    assert.deepEqual(H.sentences('Training uses one forward pass for the tokens □'), ['Training uses one forward pass for the tokens']);
+});

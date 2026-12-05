@@ -289,12 +289,16 @@ _CONTENT = {'NNG', 'NNP', 'NR', 'SN', 'SL', 'SH', 'XR'}      # XR: "타당", "�
 # 어느 문장에나 들어가서 빈칸으로 내면 답이 하나로 떠오르지 않는 말
 _GENERIC = {
     '과정', '방법', '이유', '내용', '결과', '특징', '역할', '기능', '종류', '부분', '상태', '현상', '문제', '경우',
-    '사실', '정도', '의미', '관계', '영향', '대상', '목적', '설명', '때문', '바탕', '기준'
+    '사실', '정도', '의미', '관계', '영향', '대상', '목적', '설명', '때문', '바탕', '기준',
+    '아이디어', '동기', '목표', '직관', '관찰', '해결', '한계', '요약', '개요', '배경', '정의', '질문', '핵심'
 }
 
 
 _EN_GENERIC = set('example examples following different important called known given based often usually people way ways thing things '
-                  'used using uses figure table chapter section slide item items part parts type types kind kinds case cases'.split())
+                  'used using uses figure table chapter section slide item items part parts type types kind kinds case cases '
+                  'idea ideas goal goals aim aims note notes point points problem problems issue issues solution solutions summary overview '
+                  'background definition description detail details step steps answer answers question questions reason reasons result results '
+                  'method methods approach conclusion motivation purpose insight observation'.split())
 
 
 def check_answer_en(answer):

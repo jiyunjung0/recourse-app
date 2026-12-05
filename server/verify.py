@@ -136,6 +136,24 @@ def is_broken(part, after_formula, before_formula, is_title=False):
     return False
 
 
+def _strip_broken(text):
+    """글꼴이 없어 깨진 글자(□, �)를 지운다. 줄 앞의 □는 글머리 기호라서 이 함수가 오기 전에 이미 걷혔다."""
+    return re.sub(r'(\S)\s+□+(?=\s|$)', r'\1', re.sub('�+', '', text))
+
+
+def _plain(text):
+    return re.sub(r'[^0-9a-z가-힣]', '', text.lower())
+
+
+def is_restated(part, previous):
+    """
+    앞에서 읽은 줄들을 다시 쓴 문장인가. 슬라이드의 "Idea: (위의 제목과 같은 말)"처럼 머리말을 붙여 되풀이한 줄이다.
+    머리말(콜론 앞 24자 이내)을 떼고, 바로 앞 여섯 문장을 이어 붙인 글 안에 들어 있으면 되풀이로 본다.
+    """
+    body = _plain(re.sub(r'^[^:：]{1,24}[:：]\s*', '', part))
+    return len(body) >= 12 and body in ''.join(_plain(p) for p in previous[-6:])
+
+
 class SentenceList(list):
     """문장 목록. PDF의 쪽 구분이 있었으면 문장마다 몇 쪽인지(pages, 모르면 0)를 함께 가진다."""
     pages = None
@@ -167,10 +185,10 @@ def split_sentences(text):
         parts = re.sub(r'([.!?。])\s+', r'\1\n', line).split('\n')
         for n, part in enumerate(parts):
             part = _LIST_NUMBER.sub('', _BULLET.sub('', part))
-            part = re.sub(r'\s+', ' ', part).strip()
+            part = _strip_broken(re.sub(r'\s+', ' ', part).strip()).strip()
             # 쪽의 첫 줄은 슬라이드 제목이라 짧아도 남긴다 (AI가 항목을 제목과 함께 읽게 하려는 것)
             if (len(part) >= 8 or (title and len(part) >= 3 and re.search(r'[A-Za-z가-힣]', part))) and not is_noise(part):
-                if is_broken(part, after and n == 0, before and n == len(parts) - 1, title):
+                if is_broken(part, after and n == 0, before and n == len(parts) - 1, title) or is_restated(part, out):
                     continue
                 out.append(part)
                 pages.append(page)

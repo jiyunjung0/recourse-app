@@ -102,3 +102,27 @@ test('PDF를 닫으면 문서 핸들을 놓고, 닫힌 뒤에는 쪽을 그리�
     assert.equal(destroyed, 1);
     await assert.rejects(P.renderPage(result, 1), (e) => e.code === 'closed');
 });
+
+// ---- 바닥글이 그림 속 글자와 같은 높이에 있을 때 (한 줄로 합쳐져 글자가 뒤섞여 보이던 문제)
+test('같은 높이의 바닥글과 쪽 번호는 본문 줄에서 떨어져 나가 지워진다', () => {
+    const topics = ['어텐션', '위치 정보', '정규화'];
+    const pages = [23, 24, 25].map((n, k) => [
+        body(700, `${topics[k]}의 핵심 내용을 설명하는 문장이다.`, 300),
+        item('one forward pass for all tokens’ training', 50, 40, 200),
+        item(String(n), 300, 40, 12),
+        item('Training/Inference of Transformer', 330, 40, 170),
+        item('min □', 510, 40, 30),
+    ]);
+    const out = P.pagesToText(pages);
+    for (const text of out) {
+        assert.ok(!/Training\/Inference/.test(text), text);
+        assert.ok(!/□/.test(text), text);
+        assert.ok(!/\b2[345]\b.*Transformer/.test(text), text);
+    }
+    assert.ok(out[0].includes('어텐션의 핵심 내용을 설명하는 문장이다.'), out[0]);
+});
+test('글꼴이 없어 깨진 글자(�)는 지우고 줄 앞의 □는 글머리로 남긴다', () => {
+    const [text] = P.pagesToText([[body(700, '□ 첫 항목은 �깨진 글자가 섞여 있다', 300)]]);
+    assert.ok(text.startsWith('□ 첫 항목'), text);
+    assert.ok(!text.includes('\uFFFD'), text);
+});

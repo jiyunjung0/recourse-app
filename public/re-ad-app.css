@@ -516,6 +516,18 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .head-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .head-row .fab { margin-top: 4px; }
 
+/* 과목 화면 아래에 떠 있는 "새 단원 추가" 바: 아래 탭 바로 위 */
+.add-bar {
+	position: fixed; left: 50%; transform: translateX(-50%); z-index: 49;
+	bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom));
+	width: 100%; max-width: 520px; padding: 10px var(--side, 20px);
+	background: var(--card); border-top: 1px solid var(--line);
+}
+.add-bar[hidden] { display: none; }
+.add-bar .btn { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.add-bar .btn svg { width: 18px; height: 18px; }
+.view.has-add-bar.active { padding-bottom: 76px; }
+
 .tabbar {
 	position: fixed; left: 50%; transform: translateX(-50%); bottom: 0; z-index: 50;
 	display: grid; grid-template-columns: repeat(4, 1fr);
@@ -543,6 +555,7 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 	.tab { flex-direction: row; gap: 8px; margin: 8px 0; font-size: 0.86rem; }
 	.tab svg { width: 20px; height: 20px; }
 	.tab-dot { top: 8px; left: auto; right: 14px; }
+	.add-bar { bottom: 0; max-width: none; padding-left: max(var(--side), calc((100% - 720px) / 2 + var(--side))); padding-right: max(var(--side), calc((100% - 720px) / 2 + var(--side))); }
 	.app-top, .app-main { max-width: none; padding-left: max(var(--side), calc((100% - 720px) / 2 + var(--side))); padding-right: max(var(--side), calc((100% - 720px) / 2 + var(--side))); }
 	.app-top { top: 56px; padding-top: 14px; }
 	body[data-view="materials"] .app-main { padding-left: max(var(--side), calc((100% - 1000px) / 2 + var(--side))); padding-right: max(var(--side), calc((100% - 1000px) / 2 + var(--side))); }

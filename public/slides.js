@@ -13,7 +13,12 @@
     var PAGE_NUMBER = /^[-–—\s]*(?:p\.?\s*)?\d{1,4}(?:\s*[\/|]\s*\d{1,4})?[-–—\s]*$/i;
     var DEFINITION = /^([A-Za-z가-힣][A-Za-z가-힣0-9()\-\/’' ]{0,48}?)\s*(?:[:：]|\s[-–—]\s)\s*(.{8,})$/;
     // 정의처럼 생겼지만 용어가 아닌 머리말
-    var NOT_TERM = /^(?:e\.?\s?g\.?|i\.?\s?e\.?|for example|for instance|examples?|sources?|figure|notes?|benefits?|advantages?|disadvantages?|since|so|but|and|예|예시|예를 들어|참고|출처|장점|단점|주의)$/i;
+    // "Idea: ...", "Goal: ..."처럼 슬라이드에서 내용을 이끄는 말은 용어가 아니다 (정답으로 내면 "Idea"가 정답인 문제가 된다)
+    var NOT_TERM = new RegExp('^(?:e\\.?\\s?g\\.?|i\\.?\\s?e\\.?|for example|for instance|examples?|sources?|figure|notes?|benefits?|advantages?|disadvantages?|since|so|but|and|' +
+        '(?:key |main |core |basic |big |one |our |the )?ideas?|motivations?|goals?|aims?|objectives?|purposes?|intuitions?|insights?|observations?|remarks?|hints?|tips?|' +
+        'problems?|issues?|challenges?|solutions?|approach(?:es)?|methods?|results?|findings?|conclusions?|limitations?|drawbacks?|pros|cons|' +
+        'summary|overview|background|definitions?|description|details?|steps?|answers?|questions?|reasons?|why|how|what|when|key points?|takeaways?|' +
+        '예|예시|예를 들어|참고|출처|장점|단점|주의|아이디어|핵심 아이디어|동기|목표|목적|직관|관찰|문제|문제점|해결|해결책|방법|결과|결론|한계|요약|개요|배경|정의|설명|이유|질문|답|핵심|특징|내용)$', 'i');
     var ENDS_LIKE_SENTENCE = /(?:\b(?:is|are|was|were|be|include|includes|means)|다)$/i;
     // 시험 개념이 아니라 진행용인 제목
     var SKIP_TITLE = /\?$|^(?:why|how|what|which|when|where|who)\b|^(?:summary|contents|outline|agenda|references?|overview|q\s*&\s*a|thank|목차|정리|요약|참고\s*문헌|학습\s*목표|감사)/i;

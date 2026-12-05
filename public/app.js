@@ -1019,8 +1019,12 @@
         body.appendChild(head);
 
         if (due.length) body.appendChild(button('btn block', due.length > 1 ? '오늘 복습 시작 (첫 단원부터)' : '오늘 복습 시작', function () { startSession(due[0].e.token); }));
-        if (canAdd) body.appendChild(button((due.length || units.length) ? 'btn ghost block' : 'btn block', '+ 단원 추가', function () { openAddUnitTo(sub.id, 'subject'); }));
-        else body.appendChild(el('p', 'note', examIn < 0 ? '목표일이 지났습니다. 아래에서 새 목표일을 정하면 단원을 더 넣을 수 있습니다.' : '시험까지 2일 이상 남아야 새 단원의 복습 날짜를 잡을 수 있습니다.'));
+        // 단원 추가는 화면 아래 바에 둔다 (스크롤해도 늘 보인다)
+        var addBar = $('subjectAddBar');
+        addBar.hidden = !canAdd;
+        $('view-subject').classList.toggle('has-add-bar', canAdd);
+        $('subjectAddBtn').onclick = function () { openAddUnitTo(sub.id, 'subject'); };
+        if (!canAdd) body.appendChild(el('p', 'note', examIn < 0 ? '목표일이 지났습니다. 아래에서 새 목표일을 정하면 단원을 더 넣을 수 있습니다.' : '시험까지 2일 이상 남아야 새 단원의 복습 날짜를 잡을 수 있습니다.'));
 
         if (units.length) {
             var label = el('h2', 'group-label with-ico');

@@ -1697,3 +1697,33 @@ class DeployTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class PdfJunkTest(unittest.TestCase):
+    """슬라이드의 머리말 되풀이와 깨진 글자가 문제 문장이 되지 않는다."""
+
+    def test_title_restated_with_a_label_is_dropped(self):
+        text = ('Add temporal information to word embedding\nPositional Encoding\nIdea\n'
+                'Idea: Add temporal information to word embedding Positional Encoding\n'
+                'Sinusoidal encodings give every position a unique vector.')
+        got = list(verify.split_sentences(text))
+        self.assertEqual(got, ['Add temporal information to word embedding', 'Positional Encoding',
+                               'Sinusoidal encodings give every position a unique vector.'])
+
+    def test_a_longer_sentence_that_merely_contains_a_title_is_kept(self):
+        text = 'Positional Encoding\nPositional Encoding adds order information to every token embedding.'
+        self.assertEqual(len(verify.split_sentences(text)), 2)
+
+    def test_broken_glyphs_are_removed(self):
+        self.assertEqual(list(verify.split_sentences('Training uses one forward pass for the tokens \u25a1')),
+                         ['Training uses one forward pass for the tokens'])
+        self.assertEqual(list(verify.split_sentences('Training uses \ufffdone forward pass for the tokens.')),
+                         ['Training uses one forward pass for the tokens.'])
+
+    def test_label_words_are_not_cloze_answers(self):
+        for word in ('Idea', 'Goal', 'Problem'):
+            sentence = word + ': Add temporal information to the word embedding vectors'
+            item, reason = verify._quiz_from(sentence, word)
+            self.assertIsNone(item, word)
+        item, _ = verify._quiz_from('Overfitting: the model fits the noise in the training data', 'Overfitting')
+        self.assertIsNotNone(item)
+
