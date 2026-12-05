@@ -272,7 +272,7 @@ def review_limits(sentences):
     return next((n, e) for bound, n, e in REVIEW_SIZES if length <= bound)
 
 
-def check_statement(text, sentences, refs):
+def check_statement(text, sentences, refs, pool=()):
     """
     AI가 쓴 문장이 근거 문장들(refs, 1부터)과 어긋나 보이는가. (버리는 이유 또는 None, 원문에 없는 낱말)
     """
@@ -281,13 +281,15 @@ def check_statement(text, sentences, refs):
     # 영어 원문을 한국어로 풀어 쓰면 숫자 말고는 확인할 수 없어서 원문으로 바꾼다 (반대도 같다)
     if meaning.is_english(joined) != meaning.is_english(text):
         return '원문과 다른 언어', []
-    known = set(numbers_in(joined))
+    pooled = ' '.join(sentences[n - 1] for n in pool if 1 <= n <= len(sentences))
+    known = set(numbers_in(joined + ' ' + pooled))
     if any(n not in known for n in numbers_in(text)):
         return '원문에 없는 숫자', []
     problem = meaning.check_meaning_of(text, sources)
     if problem:
         return problem, []
-    return meaning.check_words(text, sentences, list(refs))
+    # pool: 같은 묶음·같은 서술형이 근거로 든 다른 문장들. 그 안의 낱말을 섞어 쓴 것은 허용한다 (한 주제를 여러 문장으로 엮는 것이 정리와 서술형이다)
+    return meaning.check_words(text, sentences, list(dict.fromkeys(list(refs) + [n for n in pool if 1 <= n <= len(sentences)])))
 
 
 def check_headline(sentences, item):
@@ -337,7 +339,7 @@ def _label(value, document):
     return label
 
 
-def check_point(sentences, item):
+def check_point(sentences, item, pool=()):
     """
     정리 문장이나 채점 항목 하나. (결과 또는 None, 이유 또는 None)
     근거 번호가 없으면 버린다. 근거는 있는데 문장이 확인을 통과하지 못하면 원문 문장을 대신 쓴다(verbatim).
@@ -353,7 +355,7 @@ def check_point(sentences, item):
     if len(text) > MAX_POINT_LENGTH:
         problem = '문장이 너무 김'
     elif text:
-        problem, new_words = check_statement(text, sentences, refs)
+        problem, new_words = check_statement(text, sentences, refs, pool)
     if problem:
         sources = [sentences[i - 1] for i in refs[:2]]
         return {'text': ' '.join(sources), 'sources': sources, 'extra': [], 'verbatim': True}, problem
@@ -367,10 +369,20 @@ def check_point(sentences, item):
     return point, None
 
 
-def _points(sentences, values, limit, rejected):
+def _refs_of(*values):
+    """항목들(딕셔너리 또는 목록)이 든 근거 문장 번호 모두."""
+    out = []
+    for value in values:
+        for item in (_list(value) if not isinstance(value, dict) else [value]):
+            if isinstance(item, dict):
+                out.extend(n for n in _list(item.get('refs')) if type(n) is int)
+    return list(dict.fromkeys(out))
+
+
+def _points(sentences, values, limit, rejected, pool=()):
     out, seen = [], set()
     for value in _list(values):
-        point, reason = check_point(sentences, value)
+        point, reason = check_point(sentences, value, pool)
         if reason:
             rejected.append(reason)
         if point and point['text'] not in seen and len(out) < limit:
@@ -391,11 +403,11 @@ def _outside(text, document, titled=False):
     return None
 
 
-def _summary(sentences, value):
+def _summary(sentences, value, pool=()):
     """묶음의 한 문장 결론. 확인을 통과하지 못하면 원문으로 바꾸지 않고 없앤다 (원문 복사는 결론이 아니다)."""
     if not isinstance(value, dict):
         return None
-    point, reason = check_point(sentences, value)
+    point, reason = check_point(sentences, value, pool)
     if reason or not point or len(point['text']) > MAX_SUMMARY_LENGTH:
         return None
     point.pop('label', None)
@@ -421,15 +433,19 @@ def check_notes(sentences, value, limit):
         if not isinstance(block, dict):
             rejected.append('형식이 잘못된 항목')
             continue
-        points = [p for p in _points(sentences, block.get('points'), MAX_POINTS, rejected) if p['text'] not in used]
+        pool = _refs_of(block.get('points'), block.get('summary'))
+        points = [p for p in _points(sentences, block.get('points'), MAX_POINTS, rejected, pool) if p['text'] not in used]
         if not points or len(out) >= limit:
             continue
         used.update(p['text'] for p in points)
         title = _clean(block.get('title'))
         if len(title) > MAX_TITLE_LENGTH or _outside(title, document, titled=True):
             title = ''
+        # 제목이 걸러져 비면 첫 항목의 이름표(자료의 용어로 확인된 것)를 제목으로 쓴다
+        if not title and points and points[0].get('label') and block.get('kind') != 'steps':
+            title = points[0]['label']
         item = {'title': title, 'kind': _kind(block.get('kind'), points), 'points': points}
-        summary = _summary(sentences, block.get('summary'))
+        summary = _summary(sentences, block.get('summary'), pool)
         if summary:
             item['summary'] = summary
         out.append(item)
@@ -441,7 +457,7 @@ _SHALLOW_Q = re.compile(r'무엇(?:인가|입니까|이라고)|정의하(?:라|�
 _DEEP_Q = re.compile(r'왜|이유|어떻게|어떤 차이|차이|비교|구분|조건|경우|때문|한계|문제가|과정|순서|관계|영향|달라|바뀌|why|how|compare|differ|distinguish|if |what happens|limit|relationship|effect', re.I)
 
 
-def check_answer(sentences, value):
+def check_answer(sentences, value, pool=()):
     """
     서술형 모범 답안 한 문단. 근거 문장과 어긋나면 원문으로 바꾸지 않고 없앤다(없어도 채점 항목은 남는다).
     돌려주는 값: {'text', 'sources'} 또는 None.
@@ -453,7 +469,7 @@ def check_answer(sentences, value):
     text = _clean(value.get('text'))
     if not refs or not 20 <= len(text) <= MAX_ANSWER_LENGTH:
         return None
-    problem, _words = check_statement(text, sentences, refs)
+    problem, _words = check_statement(text, sentences, refs, pool)
     if problem:
         return None
     return {'text': text, 'sources': [sentences[i - 1] for i in refs]}
@@ -480,7 +496,8 @@ def check_essays(sentences, value, limit):
         if nlp.squash(question) in seen:
             rejected.append('중복 항목')
             continue
-        items = _points(sentences, essay.get('items'), MAX_ITEMS, rejected)
+        pool = _refs_of(essay.get('items'), essay.get('answer'))
+        items = _points(sentences, essay.get('items'), MAX_ITEMS, rejected, pool)
         # 항목이 모두 원문으로 바뀌었으면 질문과 답이 맞는지 알 수 없어 내지 않는다
         if len(items) < MIN_ITEMS or all(i.get('verbatim') for i in items):
             rejected.append('채점 기준이 모자람')
@@ -489,7 +506,7 @@ def check_essays(sentences, value, limit):
             seen.add(nlp.squash(question))
             kind = essay.get('type') if essay.get('type') in ESSAY_TYPES else 'explain'
             item = {'type': kind, 'question': question, 'items': items}
-            answer = check_answer(sentences, essay.get('answer'))
+            answer = check_answer(sentences, essay.get('answer'), pool)
             if answer:
                 item['answer'] = answer
             out.append(item)

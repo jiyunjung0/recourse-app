@@ -290,6 +290,18 @@ class ReviewPackTest(unittest.TestCase):
         notes, _ = verify.check_notes(S, [{'title': '장영실의 업적', 'points': [point(S[0], 1), point(S[0], 1)]}], 3)
         self.assertEqual((notes[0]['title'], len(notes[0]['points'])), ('', 1))
 
+    def test_blocked_title_falls_back_to_the_first_label(self):
+        labeled = dict(point('세종은 훈민정음을 반포하였다.', 1), label='훈민정음')
+        notes, _ = verify.check_notes(S, [{'title': '장영실의 업적', 'points': [labeled, point(S[2], 3)]}], 3)
+        self.assertEqual(notes[0]['title'], '훈민정음')
+
+    def test_points_may_use_words_from_other_sentences_cited_in_the_same_block(self):
+        text = '세종은 훈민정음을 반포하고 4군과 6진을 개척하였다.'
+        alone = verify.check_point(S, point(text, 1))
+        pooled = verify.check_point(S, point(text, 1), pool=[3])
+        self.assertTrue(alone[0].get('verbatim'))
+        self.assertEqual((pooled[0]['text'], pooled[1]), (text, None))
+
     def test_one_sentence_gives_at_most_two_blanks(self):
         result = verify.verify(S, {'quizzes': [{'sentence_no': 3, 'answer': a} for a in ['최윤덕', '김종서', '4군', '6진']]})
         self.assertEqual(len(result['quiz']), verify.QUIZ_PER_SENTENCE)
@@ -442,7 +454,8 @@ class EssayRetryTest(unittest.TestCase):
     def test_stats_count_items_replaced_by_source_sentences(self):
         mixed = verify.verify(self.SENTENCES, json.loads(self.output(self.MIXED)))
         clean = verify.verify(self.SENTENCES, json.loads(self.output(self.CLEAN)))
-        self.assertEqual(verify.essay_stats(mixed), (4, 3))
+        # 같은 서술형이 근거로 든 다른 문장의 낱말을 쓴 항목은 원문으로 바꾸지 않는다 (4개 중 2개만 바뀜)
+        self.assertEqual(verify.essay_stats(mixed), (4, 2))
         self.assertEqual(verify.essay_stats(clean), (4, 0))
 
     def test_replaced_items_get_one_more_try_and_the_rewritten_answer_is_used(self):
@@ -461,7 +474,7 @@ class EssayRetryTest(unittest.TestCase):
         for second in [self.output(self.MIXED), ProviderBroken()]:
             fake = Fake(self.output(self.MIXED), second)
             result, reason, tried = server_app.run_model(fake, self.SENTENCES, 'concept', '딥러닝')
-            self.assertEqual((reason, tried, verify.essay_stats(result)), ('', 2, (4, 3)))
+            self.assertEqual((reason, tried, verify.essay_stats(result)), ('', 2, (4, 2)))
 
     def test_too_few_items_are_not_judged_by_ratio(self):
         few = self.MIXED[:3]
