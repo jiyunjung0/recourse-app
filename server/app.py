@@ -62,7 +62,7 @@ ESSAY_FEW_SENTENCES = 8
 ESSAY_MIN_ITEMS = 4      # 채점 항목이 이보다 적으면 비율을 따지지 않는다
 COPY_MIN_POINTS = 4      # 정리 문장이 이보다 적으면 비율을 따지지 않는다
 MATH_MIN_LEFT = 12       # 초. 남은 시간이 이보다 적으면 계산 문제를 따로 묻지 않는다
-TIME_BUDGET = 55         # 초. 이만큼 지났으면 AI를 더 부르지 않고 Kiwi로 만든다 (API를 쓸 때)
+TIME_BUDGET = 95         # 초. 이만큼 지났으면 AI를 더 부르지 않고 Kiwi로 만든다 (API를 쓸 때). 함수 제한(120초)보다 짧게
 OPEN_PER_MINUTE = 15     # 접근 코드 없이 열 때, 한 사용자가 1분에 보낼 수 있는 요청 수
 PUBLIC = Path(__file__).resolve().parent.parent / 'public'
 
@@ -221,33 +221,45 @@ def fill_gaps(backend, result, sentences, material_type, subject, deadline=None)
 REPAIR_JUDGES = 3          # 자료가 충분히 길면 O/X가 이보다 적게 남았을 때 한 번 더 쓰게 한다
 REPAIR_MIN_SENTENCES = 8
 REPAIR_MIN_LEFT = 10       # 초. 남은 시간이 이보다 적으면 고쳐 쓰기를 하지 않는다
+REPAIR_ROUNDS = 2          # 확인에서 버려진 모범 답안·요약이 남으면 더 짧게 다시 쓰게 하는 횟수
 
 
 def run_repair(backend, result, sentences, subject, deadline=None):
     """
     원문 확인에서 빠진 부분(O/X 부족, 서술형 모범 답안, 정리 요약)만 모아 한 번 더 쓰게 한다. 실패해도 이미 만든 결과는 그대로 쓴다.
-    (결과, 더한 항목 수)
+    확인에서 버려진 것이 남으면 한 번 더 짧게 쓰게 한다 (REPAIR_ROUNDS번까지). (결과, 더한 항목 수)
     """
     if len(sentences) < REPAIR_MIN_SENTENCES:
         return result, 0
-    if deadline and time.monotonic() > deadline - REPAIR_MIN_LEFT:
-        return result, 0
-    want, no_answer, no_summary = verify.repair_wants(result, sentences, REPAIR_JUDGES)
-    if not want and not no_answer and not no_summary:
-        return result, 0
-    used = sorted(set(verify._numbers_of(sentences, [j['sentence'] for j in result.get('judges', [])])))
-    essays = [(n, e['question'], [i['text'] for i in e['items']], verify._numbers_of(sentences, [s for i in e['items'] for s in i['sources']]))
-              for n, e in enumerate(result['essays'], 1) if n in no_answer]
-    notes = [(n, b['title'] or '(제목 없음)', [p['text'] for p in b['points']], verify._numbers_of(sentences, [s for p in b['points'] for s in p['sources']]))
-             for n, b in enumerate(result['notes'], 1) if n in no_summary]
-    messages = generator.build_repair_messages(sentences, subject, want, used, essays, notes)
-    try:
-        raw = generator.parse_repair(backend.complete(messages))
-    except Exception as error:      # 원문은 로그에 남기지 않는다
-        log.error('고쳐 쓰기 실패: %s', type(error).__name__)
-        return result, 0
-    merged, added = verify.repair_result(result, sentences, raw)
-    return merged, sum(added.values())
+    total = 0
+    for attempt in range(REPAIR_ROUNDS):
+        if deadline and time.monotonic() > deadline - REPAIR_MIN_LEFT:
+            break
+        want, no_answer, no_summary = verify.repair_wants(result, sentences, REPAIR_JUDGES if attempt == 0 else 0)
+        if not want and not no_answer and not no_summary:
+            break
+        used = sorted(set(verify._numbers_of(sentences, [j['sentence'] for j in result.get('judges', [])])))
+        essays = [(n, e['question'], [i['text'] for i in e['items']], verify._numbers_of(sentences, [s for i in e['items'] for s in i['sources']]))
+                  for n, e in enumerate(result['essays'], 1) if n in no_answer]
+        notes = [(n, b['title'] or '(제목 없음)', [p['text'] for p in b['points']], verify._numbers_of(sentences, [s for p in b['points'] for s in p['sources']]))
+                 for n, b in enumerate(result['notes'], 1) if n in no_summary]
+        messages = generator.build_repair_messages(sentences, subject, want, used, essays, notes, retry=attempt > 0)
+        try:
+            if getattr(backend, 'schema_aware', False):
+                raw = generator.parse_repair(backend.complete(messages, schema=providers.REPAIR_SCHEMA))
+            else:
+                raw = generator.parse_repair(backend.complete(messages))
+        except Exception as error:      # 원문은 로그에 남기지 않는다
+            log.error('고쳐 쓰기 실패: %s', type(error).__name__)
+            if isinstance(result.get('rejected'), dict):
+                result = dict(result, rejected=dict(result['rejected'], repair=['고쳐 쓰기 실패: ' + type(error).__name__]))
+            break
+        before = result.get('rejected', {}).get('repair', []) if isinstance(result.get('rejected'), dict) else []
+        result, added = verify.repair_result(result, sentences, raw)
+        total += sum(added.values())
+        if attempt and isinstance(result.get('rejected'), dict):
+            result = dict(result, rejected=dict(result['rejected'], repair=list(before) + ['-- 다시 쓰기 --'] + result['rejected'].get('repair', [])))
+    return result, total
 
 
 def run_math(backend, sentences, formulas, subject, deadline=None):
@@ -282,6 +294,12 @@ def build_course(backends, sentences, material_type, subject, time_budget=None, 
     started = time.monotonic()
     deadline = started + time_budget if time_budget else None
     reason, attempts = '', 0
+    # 계산 문제는 정리·문제 만들기와 겹치지 않으므로 동시에 시작해 기다리는 시간을 줄인다
+    pool, math_job = None, None
+    first = as_list(backends)[:1]
+    if first and formulas:
+        pool = ThreadPoolExecutor(max_workers=1)
+        math_job = pool.submit(run_math, first[0], sentences, list(formulas), subject, deadline)
     for backend in as_list(backends):
         if attempts and deadline and time.monotonic() > deadline:
             break
@@ -293,7 +311,12 @@ def build_course(backends, sentences, material_type, subject, time_budget=None, 
             result, code_judges = verify.add_code_judges(result, sentences)
             result, added = verify.top_up(result, sentences)
             total, copied = verify.copy_stats(result)
-            maths, rejected_m = run_math(backend, sentences, list(formulas or ()), subject, deadline)
+            if math_job is not None and backend is first[0]:
+                maths, rejected_m = math_job.result()
+            else:
+                maths, rejected_m = run_math(backend, sentences, list(formulas or ()), subject, deadline)
+            if pool:
+                pool.shutdown(wait=False)
             result = dict(result, rejected=dict(result['rejected'], maths=rejected_m))
             return {'ok': True, 'mode': 'ai', 'model': backend.name, 'attempts': attempts, 'topped_up': added, 'code_judges': code_judges, 'repaired': repaired, 'gap_regions': gap_regions, 'gap_added': gap_added,
                     'note_points': total, 'note_copied': copied, 'maths': maths,

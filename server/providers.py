@@ -74,6 +74,14 @@ MATH_SCHEMA = _object({
 })
 
 
+# 빠진 O/X, 서술형 모범 답안, 정리 요약만 다시 쓰게 할 때의 답 모양
+REPAIR_SCHEMA = _object({
+    'judges': _array_of({'ref': {'type': 'integer'}, 'statement': _TEXT, 'truth': {'type': 'boolean'}}),
+    'answers': _array_of({'no': {'type': 'integer'}, 'answer': _object({'text': _TEXT, 'refs': _REFS})}),
+    'summaries': _array_of({'no': {'type': 'integer'}, 'summary': _object({'text': _TEXT, 'refs': _REFS})}),
+})
+
+
 class ProviderError(Exception):
     """API가 쓸 수 있는 답을 주지 못했다. 이유만 담고 요청 내용은 담지 않는다."""
 

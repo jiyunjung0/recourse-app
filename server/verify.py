@@ -403,12 +403,14 @@ def _outside(text, document, titled=False):
     return None
 
 
-def _summary(sentences, value, pool=()):
+def _summary(sentences, value, pool=(), why=None):
     """묶음의 한 문장 결론. 확인을 통과하지 못하면 원문으로 바꾸지 않고 없앤다 (원문 복사는 결론이 아니다)."""
     if not isinstance(value, dict):
         return None
     point, reason = check_point(sentences, value, pool)
     if reason or not point or len(point['text']) > MAX_SUMMARY_LENGTH:
+        if why is not None:
+            why.append(reason or '결론이 너무 김')
         return None
     point.pop('label', None)
     return point
@@ -457,21 +459,28 @@ _SHALLOW_Q = re.compile(r'무엇(?:인가|입니까|이라고)|정의하(?:라|�
 _DEEP_Q = re.compile(r'왜|이유|어떻게|어떤 차이|차이|비교|구분|조건|경우|때문|한계|문제가|과정|순서|관계|영향|달라|바뀌|why|how|compare|differ|distinguish|if |what happens|limit|relationship|effect', re.I)
 
 
-def check_answer(sentences, value, pool=()):
+def check_answer(sentences, value, pool=(), why=None):
     """
     서술형 모범 답안 한 문단. 근거 문장과 어긋나면 원문으로 바꾸지 않고 없앤다(없어도 채점 항목은 남는다).
-    돌려주는 값: {'text', 'sources'} 또는 None.
+    돌려주는 값: {'text', 'sources'} 또는 None. why(목록)를 주면 버린 이유를 거기에 더한다.
     """
-    if not isinstance(value, dict):
+    def drop(reason):
+        if why is not None:
+            why.append(reason)
         return None
+
+    if not isinstance(value, dict):
+        return drop('형식이 잘못된 답안')
     refs = [n for n in dict.fromkeys(n for n in _list(value.get('refs')) if type(n) is int)
             if 1 <= n <= len(sentences)][:MAX_ANSWER_REFS]
     text = _clean(value.get('text'))
-    if not refs or not 20 <= len(text) <= MAX_ANSWER_LENGTH:
-        return None
+    if not refs:
+        return drop('근거 문장 없음')
+    if not 20 <= len(text) <= MAX_ANSWER_LENGTH:
+        return drop('답안 길이가 맞지 않음')
     problem, _words = check_statement(text, sentences, refs, pool)
     if problem:
-        return None
+        return drop(problem)
     return {'text': text, 'sources': [sentences[i - 1] for i in refs]}
 
 
@@ -610,9 +619,11 @@ def repair_result(result, sentences, raw):
     """
     raw = raw if isinstance(raw, dict) else {}
     out, added = dict(result), {'judges': 0, 'answers': 0, 'summaries': 0}
+    why = ['받은 답: O/X %d, 모범 답안 %d, 요약 %d' % (len(_list(raw.get('judges'))), len(_list(raw.get('answers'))), len(_list(raw.get('summaries'))))]
     judges = list(result.get('judges', []))
     used = {j['sentence'] for j in judges}
-    fresh, _rej = check_judges(sentences, raw.get('judges'), judge_limit(sentences))
+    fresh, rej_judges = check_judges(sentences, raw.get('judges'), judge_limit(sentences))
+    why.extend(rej_judges)
     for judge in fresh:
         if len(judges) >= judge_limit(sentences):
             break
@@ -624,12 +635,13 @@ def repair_result(result, sentences, raw):
     essays = list(result.get('essays', []))
     for entry in _list(raw.get('answers')):
         if not isinstance(entry, dict) or type(entry.get('no')) is not int or not 1 <= entry['no'] <= len(essays):
+            why.append('모범 답안 번호가 맞지 않음: %r' % (entry.get('no') if isinstance(entry, dict) else entry,))
             continue
         essay = essays[entry['no'] - 1]
         if 'answer' in essay:
             continue
         pool = _numbers_of(sentences, [s for item in essay['items'] for s in item['sources']])
-        answer = check_answer(sentences, entry.get('answer'), pool)
+        answer = check_answer(sentences, entry.get('answer'), pool, why)
         if answer:
             essays[entry['no'] - 1] = dict(essay, answer=answer)
             added['answers'] += 1
@@ -637,16 +649,19 @@ def repair_result(result, sentences, raw):
     notes = list(result.get('notes', []))
     for entry in _list(raw.get('summaries')):
         if not isinstance(entry, dict) or type(entry.get('no')) is not int or not 1 <= entry['no'] <= len(notes):
+            why.append('요약 번호가 맞지 않음: %r' % (entry.get('no') if isinstance(entry, dict) else entry,))
             continue
         block = notes[entry['no'] - 1]
         if 'summary' in block:
             continue
         pool = _numbers_of(sentences, [s for p in block['points'] for s in p['sources']])
-        summary = _summary(sentences, entry.get('summary'), pool)
+        summary = _summary(sentences, entry.get('summary'), pool, why)
         if summary:
             notes[entry['no'] - 1] = dict(block, summary=summary)
             added['summaries'] += 1
     out['notes'] = notes
+    if why and isinstance(out.get('rejected'), dict):
+        out['rejected'] = dict(out['rejected'], repair=why)
     return out, added
 
 
@@ -870,6 +885,23 @@ def _flipped(sentence):
     return out
 
 
+_INEQUALITY = re.compile(r'\\(le|ge)q?(?![A-Za-z])|[≤≥]')
+
+
+def flip_inequality(sentence):
+    """부등호 하나(\\le \\ge ≤ ≥)를 반대로 바꾼 글. 부등호가 없거나 여럿이면 None (한 곳만 바꾼다)."""
+    found = list(_INEQUALITY.finditer(sentence))
+    if len(found) != 1:
+        return None
+    match = found[0]
+    text = match.group(0)
+    if text in ('≤', '≥'):
+        swapped = '≥' if text == '≤' else '≤'
+    else:
+        swapped = text.replace('le', 'ge') if 'le' in text else text.replace('ge', 'le')
+    return sentence[:match.start()] + swapped + sentence[match.end():]
+
+
 def add_code_judges(result, sentences):
     """
     O/X를 코드로 채운다. AI가 쓴 틀린 진술은 코드가 어긋남을 확인하지 못해 많이 버려진다. 틀린 진술이 모자라면 AI가 서술형과
@@ -891,6 +923,17 @@ def add_code_judges(result, sentences):
     def count(truth):
         return sum(j['truth'] is truth for j in judges)
 
+    # 부등호가 한 번 나오는 수식 문장은 부등호를 뒤집으면 틀린 진술이 된다 (말로 된 방향 확인이 통하지 않는 수식 자료용)
+    for source in sentences:
+        if len(judges) >= limit or count(False) >= (limit + 1) // 2 or count(False) >= 2:
+            break
+        ref = index.get(source)
+        statement = flip_inequality(source)
+        if not statement or not ref or ref in seen or len(source) > MAX_STATEMENT_LENGTH or has_loose_symbol(source):
+            continue
+        seen.add(ref)
+        judges.append({'text': statement, 'truth': False, 'sentence': source, 'by': 'code'})
+        added += 1
     for source in sources:
         if len(judges) >= limit or count(False) >= (limit + 1) // 2:
             break
@@ -942,9 +985,10 @@ def extract_formulas(material):
         line = _BULLET.sub('', raw).strip()
         labeled = bool(_FORMULA_LABEL.match(line))
         line = _FORMULA_LABEL.sub('', line).strip()
-        if not 4 <= len(line) <= 160 or '=' not in line or line.endswith(';') or is_metadata(line):
+        tex = '$' in line or bool(re.search(r'\\[A-Za-z]{2,}', line))
+        if not 4 <= len(line) <= (320 if tex else 160) or '=' not in line or line.endswith(';') or is_metadata(line):
             continue
-        if not re.search(r'[A-Za-z가-힣α-ωΑ-Ω]', line) or not (labeled or looks_like_formula(line)):
+        if not re.search(r'[A-Za-z가-힣α-ωΑ-Ω]', line) or not (labeled or tex or looks_like_formula(line)):
             continue
         if line not in out:
             out.append(line)

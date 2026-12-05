@@ -337,27 +337,31 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .note-block { background: var(--card); border-radius: 18px; box-shadow: var(--shadow-sm); padding: 15px 16px 6px; margin-bottom: 12px; }
 .note-title { font-size: 0.95rem; font-weight: 800; color: var(--accent); line-height: 1.55; margin-bottom: 4px; }
 .note-points { list-style: none; }
-.note-points li { border-top: 1px solid var(--line); padding: 4px 0; }
+.note-points li { border-top: 1px solid var(--line); padding: 2px 0; }
 .note-points li:first-child { border-top: 0; }
-.note-points li.hit { background: var(--accent-soft); border-radius: 12px; border-top: 0; padding: 8px 10px; margin: 4px -6px; }
-.note-point { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 7px 0; font-size: 0.93rem; font-weight: 600; line-height: 1.7; color: var(--ink); }
+.note-points li.hit { background: var(--accent-soft); border-radius: 14px; border-top: 0; padding: 10px 12px 4px; margin: 6px -8px; }
+.note-points li.hit .src-lines { background: var(--card); }
+.note-point { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 9px 0; font-size: 0.95rem; font-weight: 600; line-height: 1.8; color: var(--ink); overflow-wrap: anywhere; }
+.note-point[aria-expanded]::after { content: ' ▾'; font-size: 0.72rem; font-weight: 700; color: var(--sub); white-space: nowrap; }
+.note-point[aria-expanded='true']::after { content: ' ▴'; }
 .note-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .note-kind { flex: none; font-size: 0.7rem; font-weight: 800; color: var(--on); background: var(--pastel); border-radius: 999px; padding: 1px 9px; }
 .note-summary { display: block; width: 100%; text-align: left; background: var(--accent-soft); border: 0; border-radius: 12px; padding: 9px 12px; margin: 2px 0 6px; font-size: 0.93rem; font-weight: 800; line-height: 1.65; color: var(--ink); }
-.note-block > .src-lines { margin: 0 0 8px; }
-.note-row { display: flex; align-items: baseline; gap: 10px; }
-.note-label { flex: none; min-width: 4.4em; max-width: 7.5em; font-size: 0.82rem; font-weight: 800; color: var(--accent); line-height: 1.7; }
-.note-row .note-point { flex: 1; min-width: 0; }
-.kind-compare li { padding: 2px 0; }
-.kind-compare .note-label { background: var(--soft); border-radius: 8px; padding: 2px 8px; text-align: center; align-self: center; }
+.note-block > .src-lines { margin: 0 0 10px; }
+.note-label { display: inline-block; margin-right: 7px; padding: 0 9px; border-radius: 999px; background: var(--soft); color: var(--accent); font-size: 0.76rem; font-weight: 800; line-height: 1.7; vertical-align: 1px; }
+.note-points li.hit .note-label { background: var(--card); }
 .kind-steps { counter-reset: step; }
 .kind-steps li { counter-increment: step; }
-.kind-steps .note-row::before { content: counter(step); flex: none; align-self: center; width: 1.45em; height: 1.45em; border-radius: 50%; background: var(--pastel); color: var(--on); font-size: 0.74rem; font-weight: 800; text-align: center; line-height: 1.45em; }
+.kind-steps .note-point::before { content: counter(step); display: inline-block; width: 1.5em; height: 1.5em; margin-right: 8px; border-radius: 50%; background: var(--pastel); color: var(--on); font-size: 0.74rem; font-weight: 800; text-align: center; line-height: 1.5em; vertical-align: 1px; }
 .kind-cause li { border-top: 0; padding-top: 0; }
 .kind-cause li:not(:first-child)::before { content: "\2193"; display: block; color: var(--sub); font-size: 0.85rem; line-height: 1; padding-left: 4px; }
 .note-points mark, .check-list mark { color: inherit; font-weight: 800; background: linear-gradient(transparent 58%, rgba(216, 211, 234, 0.9) 58%); }
-.note-below .read-src { padding: 0 0 8px; font-size: 0.84rem; }
-.note-tag { display: inline-block; font-size: 0.7rem; font-weight: 800; color: var(--on); background: var(--pastel); border-radius: 999px; padding: 1px 8px; }
+/* 근거 원문: 본문과 다른 인용 칸으로 보여 준다 */
+.src-lines { margin: 0 0 10px; padding: 9px 12px 3px; border-left: 3px solid var(--mid); border-radius: 0 12px 12px 0; background: var(--soft); }
+.src-lines .read-src { padding: 0 0 8px; font-size: 0.88rem; line-height: 1.75; color: var(--ink); overflow-wrap: anywhere; }
+.src-head { display: block; margin-bottom: 1px; font-size: 0.7rem; font-weight: 800; letter-spacing: 0.02em; color: var(--accent); }
+.read-list .read-src { margin: 0 14px 12px; padding: 9px 12px; border-left: 3px solid var(--mid); border-radius: 0 12px 12px 0; background: var(--soft); color: var(--ink); font-size: 0.88rem; }
+.note-tag { display: inline-block; font-size: 0.72rem; font-weight: 800; color: var(--on); background: var(--pastel); border-radius: 999px; padding: 1px 9px; margin-bottom: 2px; }
 .note-tag.soft { color: var(--sub); background: var(--soft); margin-bottom: 6px; }
 /* 서술형 */
 .p-card.e-card { min-height: 0; padding: 20px 16px 14px; }

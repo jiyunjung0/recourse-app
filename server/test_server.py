@@ -1917,3 +1917,20 @@ class RepairTests(unittest.TestCase):
         result = verify.verify(S, {})
         self.assertEqual(server_app.run_repair(fake, result, S, '한국사'), (result, 0))
         self.assertEqual(fake.calls, [])
+
+
+class InequalityJudgeTests(unittest.TestCase):
+    def test_flips_one_inequality_only(self):
+        self.assertEqual(verify.flip_inequality('Pr(A∪B) ≤ Pr(A) + Pr(B)'), 'Pr(A∪B) ≥ Pr(A) + Pr(B)')
+        self.assertEqual(verify.flip_inequality('$$\Pr(A \cup B) \le \Pr(A) + \Pr(B)$$'), '$$\Pr(A \cup B) \ge \Pr(A) + \Pr(B)$$')
+        self.assertIsNone(verify.flip_inequality('a ≤ b ≤ c'))
+        self.assertIsNone(verify.flip_inequality('부등호가 없는 문장이다'))
+
+    def test_code_judges_use_flipped_formula(self):
+        sentences = ['합집합의 확률은 각 확률의 합을 넘지 않는다.', '$$\Pr(A \cup B) \le \Pr(A) + \Pr(B)$$', '두 사건이 겹치면 겹친 부분을 두 번 센다.']
+        result = {'notes': [], 'essays': [], 'quiz': [], 'judges': []}
+        out, added = verify.add_code_judges(result, sentences)
+        flipped = [j for j in out['judges'] if not j['truth']]
+        self.assertEqual(len(flipped), 1)
+        self.assertIn('\ge', flipped[0]['text'])
+        self.assertEqual(flipped[0]['sentence'], sentences[1])

@@ -15,7 +15,7 @@
     function el(tag, cls, text) {
         var n = document.createElement(tag);
         if (cls) n.className = cls;
-        if (text !== undefined) n.textContent = text;
+        if (text !== undefined) n.textContent = window.Tex ? Tex.plain(text) : text;
         return n;
     }
     function button(cls, text, onClick) {
@@ -1837,7 +1837,7 @@
 
     // 글을 넣되 words에 있는 낱말은 <mark>로 감싼다
     function appendMarked(node, text, words) {
-        var rest = text;
+        var rest = window.Tex ? Tex.plain(text) : text;
         while (rest) {
             var at = -1, hit = '';
             (words || []).forEach(function (w) {
@@ -1864,7 +1864,7 @@
             var b = appendMarked(button('read-head'), head, words);
             li.appendChild(b);
             if (!shortened) {
-                var src = appendMarked(el('p', 'read-src', '원문: '), h.full, words);
+                var src = quote(h.full, words, '');
                 src.hidden = true;
                 b.setAttribute('aria-expanded', 'false');
                 b.appendChild(el('span', 'read-more', '원문 보기'));
@@ -1887,9 +1887,17 @@
         var box = el('div', 'src-lines');
         sources.forEach(function (s) {
             var page = Headlines.pageOf(material, s);
-            box.appendChild(appendMarked(el('p', 'read-src', '원문' + (page ? '(' + page + '쪽)' : '') + ': '), s, words));
+            box.appendChild(quote(s, words, page));
         });
         return box;
+    }
+
+    // 원문 인용: "원문 · 3쪽" 머리글 아래에 문장을 따로 보여 준다
+    function quote(text, words, page) {
+        var p = el('p', 'read-src');
+        p.appendChild(el('span', 'src-head', '원문' + (page ? ' · ' + page + '쪽' : '')));
+        appendMarked(p, text, words);
+        return p;
     }
 
     function wordsFor(point) {
@@ -1930,15 +1938,14 @@
             var wrong = hits && hits[i];
             var li = el('li', wrong ? 'hit' : '');
             if (wrong) li.appendChild(el('span', 'note-tag', '틀린 부분'));
-            var row = el('div', 'note-row');
-            if (point.label) row.appendChild(el('span', 'note-label', point.label));
-            var head = appendMarked(button('note-point'), point.text, wordsFor(point));
-            row.appendChild(head);
-            li.appendChild(row);
+            var head = button('note-point');
+            if (point.label) head.appendChild(el('span', 'note-label', point.label));
+            appendMarked(head, point.text, wordsFor(point));
+            li.appendChild(head);
             var below = el('div', 'note-below');
             if (point.verbatim) below.appendChild(el('span', 'note-tag soft', '원문 그대로'));
-            if (point.extra && point.extra.length) below.appendChild(el('span', 'read-extra', '원문에 없는 낱말: ' + Array.from(new Set(point.extra)).join(', ')));
             var src = sourceLines(wrong || point.sources, material, wordsFor(point));
+            if (point.extra && point.extra.length) src.appendChild(el('span', 'read-extra', '원문에 없는 낱말: ' + Array.from(new Set(point.extra)).join(', ')));
             foldable(head, src, !!wrong);
             below.appendChild(src);
             li.appendChild(below);
@@ -1980,7 +1987,7 @@
     }
 
     function questionNode(text) {
-        var parts = text.split('____');
+        var parts = (window.Tex ? Tex.plain(text) : text).split('____');
         var p = el('p', 'p-q');
         p.appendChild(document.createTextNode(parts[0]));
         if (parts.length === 1) return p;      // 슬라이드 카드처럼 빈칸 없이 묻는 문제

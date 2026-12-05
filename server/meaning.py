@@ -154,10 +154,14 @@ _HANGUL = re.compile(r'[가-힣]')
 _LETTER = re.compile(r'[A-Za-z가-힣]')
 
 
+_TEX = re.compile(r'\$\$.*?\$\$|\$[^$\n]*\$|\\[A-Za-z]+', re.S)
+
+
 def is_english(text):
-    """글자 가운데 한글이 10% 미만이면 영어 글로 본다."""
-    letters = _LETTER.findall(str(text))
-    return len(letters) >= 8 and len(_HANGUL.findall(str(text))) / len(letters) < 0.1
+    """글자 가운데 한글이 10% 미만이면 영어 글로 본다. LaTeX 수식($...$)과 \\명령은 글자로 세지 않는다."""
+    text = _TEX.sub(' ', str(text))
+    letters = _LETTER.findall(text)
+    return len(letters) >= 8 and len(_HANGUL.findall(text)) / len(letters) < 0.1
 
 
 _EN_NEGATION = re.compile(r"\b(not|no|never|cannot|without|neither|nor|none|nothing|hardly|unable)\b|n't\b", re.I)
