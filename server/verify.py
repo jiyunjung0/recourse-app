@@ -272,7 +272,7 @@ def review_limits(sentences):
     return next((n, e) for bound, n, e in REVIEW_SIZES if length <= bound)
 
 
-def check_statement(text, sentences, refs, pool=()):
+def check_statement(text, sentences, refs, pool=(), lenient=False):
     """
     AI가 쓴 문장이 근거 문장들(refs, 1부터)과 어긋나 보이는가. (버리는 이유 또는 None, 원문에 없는 낱말)
     """
@@ -289,7 +289,7 @@ def check_statement(text, sentences, refs, pool=()):
     if problem:
         return problem, []
     # pool: 같은 묶음·같은 서술형이 근거로 든 다른 문장들. 그 안의 낱말을 섞어 쓴 것은 허용한다 (한 주제를 여러 문장으로 엮는 것이 정리와 서술형이다)
-    return meaning.check_words(text, sentences, list(dict.fromkeys(list(refs) + [n for n in pool if 1 <= n <= len(sentences)])))
+    return meaning.check_words(text, sentences, list(dict.fromkeys(list(refs) + [n for n in pool if 1 <= n <= len(sentences)])), lenient)
 
 
 def check_headline(sentences, item):
@@ -355,7 +355,7 @@ def check_point(sentences, item, pool=()):
     if len(text) > MAX_POINT_LENGTH:
         problem = '문장이 너무 김'
     elif text:
-        problem, new_words = check_statement(text, sentences, refs, pool)
+        problem, new_words = check_statement(text, sentences, refs, pool, lenient=True)
     if problem:
         sources = [sentences[i - 1] for i in refs[:2]]
         return {'text': ' '.join(sources), 'sources': sources, 'extra': [], 'verbatim': True}, problem
@@ -478,7 +478,7 @@ def check_answer(sentences, value, pool=(), why=None):
         return drop('근거 문장 없음')
     if not 20 <= len(text) <= MAX_ANSWER_LENGTH:
         return drop('답안 길이가 맞지 않음')
-    problem, _words = check_statement(text, sentences, refs, pool)
+    problem, _words = check_statement(text, sentences, refs, pool, lenient=True)
     if problem:
         return drop(problem)
     return {'text': text, 'sources': [sentences[i - 1] for i in refs]}
@@ -1148,6 +1148,77 @@ def check_maths(formulas, value, limit=MATH_LIMIT, sentences=()):
             seen.add(done['question'])
             passed.append(done)
     return passed, rejected
+
+
+MAX_EXPLAINS = 4
+MAX_EXPLAIN_TITLE = 60
+MAX_SUPPLEMENT_ESSAYS = 3
+SUPPLEMENT_REFS = 3
+
+
+def _ref_list(value, sentences, limit=SUPPLEMENT_REFS):
+    return [n for n in dict.fromkeys(n for n in _list(value) if type(n) is int) if 1 <= n <= len(sentences)][:limit]
+
+
+def check_enrich(sentences, value, existing=(), explain_limit=MAX_EXPLAINS, essay_limit=MAX_SUPPLEMENT_ESSAYS):
+    """
+    AI 보충: 원문에 없는 이유와 원리를 풀어 쓴 설명(explains)과 심화 서술형(essays).
+    원문 밖 지식이므로 원문 낱말 확인은 하지 않고 모양(길이, 근거 번호, 중복, 정의만 묻는 질문)만 본다. 맞는지는 검수 호출(run_enrich)이 따로 본다.
+    돌려주는 값: (설명 목록, 서술형 목록, 버린 이유 목록). 항목마다 보충 번호 id(E1.., Q1..)를 붙여 검수 결과와 맞춘다.
+    """
+    value = value if isinstance(value, dict) else {}
+    rejected, explains, essays = [], [], []
+    seen = [nlp.squash(q) for q in existing]
+    for raw in _list(value.get('explains')):
+        if not isinstance(raw, dict):
+            rejected.append('형식이 잘못된 설명')
+            continue
+        title, text, refs = _clean(raw.get('title')), _clean(raw.get('text')), _ref_list(raw.get('refs'), sentences)
+        if not title or len(title) > MAX_EXPLAIN_TITLE:
+            rejected.append('설명 제목 길이가 맞지 않음')
+        elif not 60 <= len(text) <= 520:
+            rejected.append('설명 길이가 맞지 않음')
+        elif not refs:
+            rejected.append('설명의 근거 문장 없음')
+        elif any(similarity(text, e['text']) >= 0.6 for e in explains):
+            rejected.append('중복 설명')
+        elif len(explains) < explain_limit:
+            explains.append({'title': title, 'text': text, 'sources': [sentences[i - 1] for i in refs]})
+    for raw in _list(value.get('essays')):
+        if not isinstance(raw, dict):
+            rejected.append('형식이 잘못된 심화 문제')
+            continue
+        question, refs = _clean(raw.get('question')), _ref_list(raw.get('refs'), sentences)
+        answer = _clean(raw.get('answer'))
+        items = [t for t in (_clean(i) for i in _list(raw.get('items'))) if 6 <= len(t) <= 100][:MAX_ITEMS]
+        if not 8 <= len(question) <= MAX_QUESTION_LENGTH:
+            rejected.append('심화 문제 길이가 맞지 않음')
+        elif _SHALLOW_Q.search(question) and not _DEEP_Q.search(question):
+            rejected.append('정의만 묻는 심화 문제')
+        elif len(items) < MIN_ITEMS or not 40 <= len(answer) <= 560:
+            rejected.append('심화 문제의 채점 기준이나 답안이 모자람')
+        elif not refs:
+            rejected.append('심화 문제의 근거 문장 없음')
+        elif any(similarity(question, q) >= 0.6 for q in list(existing) + [e['question'] for e in essays]) or nlp.squash(question) in seen:
+            rejected.append('중복 심화 문제')
+        elif len(essays) < essay_limit:
+            sources = [sentences[i - 1] for i in refs]
+            kind = raw.get('type') if raw.get('type') in ESSAY_TYPES else 'explain'
+            essays.append({'type': kind, 'question': question, 'supplement': True,
+                           'items': [{'text': t, 'sources': sources} for t in items],
+                           'answer': {'text': answer, 'sources': sources}})
+    return explains, essays, rejected
+
+
+def apply_review(explains, essays, flagged):
+    """검수에서 문제가 있다고 한 항목(E1.., Q1..)을 뺀다. (남은 설명, 남은 서술형, 뺀 이유)"""
+    bad = {}
+    for item in _list(flagged):
+        if isinstance(item, dict) and isinstance(item.get('id'), str):
+            bad[item['id'].strip().upper()] = _clean(item.get('why'))[:80] or '검수에서 지적됨'
+    kept_e = [e for n, e in enumerate(explains, 1) if f'E{n}' not in bad]
+    kept_q = [q for n, q in enumerate(essays, 1) if f'Q{n}' not in bad]
+    return kept_e, kept_q, [f'{k}: {v}' for k, v in bad.items()]
 
 
 def top_up(result, sentences):

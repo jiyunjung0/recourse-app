@@ -1960,3 +1960,89 @@ class ProblemFromSentencesTests(unittest.TestCase):
     def test_needs_a_basis_and_a_correct_answer(self):
         self.assertEqual(verify.check_math([], self.item(refs=[]), self.S)[1], '근거 식이나 문장이 없음')
         self.assertIsNone(verify.check_math([], self.item(answer=15), self.S)[0])
+
+
+class EnrichTests(unittest.TestCase):
+    S = ['합집합의 확률은 각 사건 확률의 합보다 작거나 같다.', '이 한계는 사건이 독립이 아니어도 성립한다.', '지시함수의 기댓값은 사건의 확률이다.',
+         '후보가 많으면 확률 상한에 후보 개수가 곱해진다.', '데이터가 많아지면 상한이 지수적으로 줄어든다.', '그래서 후보가 많을수록 더 많은 데이터가 필요하다.']
+    LONG = '두 사건이 겹치면 겹친 부분을 두 번 세므로 한 번 빼 줘야 정확한 합집합 확률이 되는데, 빼는 항은 0 이상이라서 합이 항상 같거나 더 크다.'
+
+    def raw(self, **change):
+        explain = {'title': '왜 겹침을 무시해도 성립하는가?', 'text': self.LONG, 'refs': [1, 2]}
+        essay = {'type': 'explain', 'question': '독립이 아니어도 합집합 한계가 성립하는 이유를 설명하시오.',
+                 'items': ['겹친 부분을 두 번 센다', '빼는 항은 0 이상이다'], 'answer': self.LONG + ' 이 과정에 독립성은 쓰이지 않는다.', 'refs': [1, 2]}
+        explain.update(change.get('explain', {}))
+        essay.update(change.get('essay', {}))
+        return {'explains': [explain], 'essays': [essay]}
+
+    def test_valid_supplement_is_kept_with_source_sentences_and_a_flag(self):
+        explains, essays, rejected = verify.check_enrich(self.S, self.raw())
+        self.assertEqual(rejected, [])
+        self.assertEqual(explains[0]['sources'], [self.S[0], self.S[1]])
+        self.assertTrue(essays[0]['supplement'])
+        self.assertEqual([i['text'] for i in essays[0]['items']], ['겹친 부분을 두 번 센다', '빼는 항은 0 이상이다'])
+        self.assertIn('answer', essays[0])
+
+    def test_shape_problems_are_rejected(self):
+        for change, reason in [({'explain': {'refs': [99]}}, '근거'), ({'explain': {'text': '짧다'}}, '길이'),
+                               ({'essay': {'items': ['하나']}}, '채점'), ({'essay': {'question': '합집합이란 무엇인가?'}}, '정의만'),
+                               ({'essay': {'refs': []}}, '근거')]:
+            explains, essays, rejected = verify.check_enrich(self.S, self.raw(**change))
+            self.assertTrue(any(reason in r for r in rejected), (change, rejected))
+
+    def test_question_already_asked_is_not_repeated(self):
+        _, essays, rejected = verify.check_enrich(self.S, self.raw(), existing=['독립이 아니어도 합집합 한계가 성립하는 이유를 설명하시오.'])
+        self.assertEqual(essays, [])
+        self.assertTrue(any('중복' in r for r in rejected))
+
+    def test_flagged_items_are_removed(self):
+        explains, essays, _ = verify.check_enrich(self.S, self.raw())
+        kept_e, kept_q, why = verify.apply_review(explains, essays, [{'id': 'e1', 'why': '틀림'}])
+        self.assertEqual((kept_e, len(kept_q)), ([], 1))
+        self.assertEqual(len(why), 1)
+        kept_e, kept_q, _ = verify.apply_review(explains, essays, [])
+        self.assertEqual((len(kept_e), len(kept_q)), (1, 1))
+
+    def test_parse_reads_json_inside_a_code_fence(self):
+        raw = generator.parse_enrich('```json\n' + json.dumps(self.raw(), ensure_ascii=False) + '\n```')
+        self.assertEqual(len(raw['explains']), 1)
+        self.assertEqual(generator.parse_review('{"flagged": []}'), {'flagged': []})
+        with self.assertRaises(ValueError):
+            generator.parse_enrich('죄송합니다')
+
+    def test_review_prompt_lists_answers_as_text(self):
+        explains, essays, _ = verify.check_enrich(self.S, self.raw())
+        text = generator.build_review_messages(self.S, explains, essays)[1]['content']
+        self.assertIn('E1.', text)
+        self.assertIn('Q1.', text)
+        self.assertIn('독립성은 쓰이지 않는다', text)
+
+    def run_with(self, replies):
+        class Scripted:
+            name = 'scripted'
+            schema_aware = True
+
+            def __init__(self):
+                self.calls = 0
+
+            def complete(self, messages, schema=None):
+                self.calls += 1
+                reply = replies.pop(0)
+                if isinstance(reply, Exception):
+                    raise reply
+                return reply
+
+        backend = Scripted()
+        return server_app.run_enrich(backend, self.S, '확률'), backend
+
+    def test_supplement_is_dropped_when_the_review_cannot_run(self):
+        out, _ = self.run_with([json.dumps(self.raw(), ensure_ascii=False), RuntimeError('x')])
+        self.assertEqual(out[:2], ([], []))
+
+    def test_supplement_passes_when_the_review_finds_nothing(self):
+        out, backend = self.run_with([json.dumps(self.raw(), ensure_ascii=False), '{"flagged": []}'])
+        self.assertEqual((len(out[0]), len(out[1]), backend.calls), (1, 1, 2))
+
+    def test_short_material_gets_no_supplement(self):
+        out = server_app.run_enrich(object(), self.S[:3], '확률')
+        self.assertEqual(out, ([], [], []))

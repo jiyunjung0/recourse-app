@@ -213,6 +213,13 @@
         return (g && g.notes) || [];
     }
 
+    // AI 보충: 원문에 없는 이유와 원리를 풀어 쓴 설명 [{ title, text, sources }]. 원문 밖 지식이라 화면에서 따로 표시한다
+    function explains(entry) {
+        if (noRules(entry)) return [];
+        var g = entry.generated;
+        return (g && g.explains) || [];
+    }
+
     // PDF에서 불러온 글에는 [3쪽] 표시가 있다. 문장이 몇 쪽에 있었는지 찾는다. 알 수 없으면 0
     function pageOf(material, sentence) {
         var flat = String(material || '').replace(/[ \t]+/g, ' ');
@@ -254,7 +261,7 @@
                 // 계산 문제: 문장 근거가 없고 수식과 계산식이 근거다
                 return { kind: 'calc', text: m.question, formula: m.formula, expr: m.expr, value: m.value, unit: m.unit || '', answer: m.answer, steps: m.steps || [], basis: m.basis || [], sentence: '' };
             })).concat((g.essays || []).map(function (e) {
-                return { kind: 'essay', type: e.type, text: e.question, answer: '', sentence: '', items: e.items, model: e.answer || null };
+                return { kind: 'essay', type: e.type, text: e.question, answer: '', sentence: '', items: e.items, model: e.answer || null, supplement: !!e.supplement };
             }));
         }
         if (slidesOf(entry.material)) return window.Slides.cards(entry.material);
@@ -269,5 +276,5 @@
         return out;
     }
 
-    window.Headlines = { rules: true, TYPE_NAME: TYPE_NAME, build: build, sentences: sentences, quiz: quiz, notes: notes, pageOf: pageOf, isNoise: isNoise, isFormula: looksLikeFormula, hasLooseSymbol: hasLooseSymbol };
+    window.Headlines = { rules: true, TYPE_NAME: TYPE_NAME, build: build, sentences: sentences, quiz: quiz, notes: notes, explains: explains, pageOf: pageOf, isNoise: isNoise, isFormula: looksLikeFormula, hasLooseSymbol: hasLooseSymbol };
 })();

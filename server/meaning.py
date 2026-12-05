@@ -119,13 +119,26 @@ def context_of(sentences, number):
     return ' '.join(sentences[start:index + 1])
 
 
-def check_words(headline, sentences, number):
-    """(버리는 이유 또는 None, 원문 어디에도 없는 낱말 목록). number는 근거 문장 번호 하나 또는 여러 개."""
+NEAR = 3      # 근거 문장 앞뒤로 이만큼 떨어진 문장의 낱말은 같은 대목의 말로 보고 섞은 것으로 치지 않는다
+
+
+def near_of(sentences, numbers):
+    """근거 문장들의 앞뒤 NEAR개 문장."""
+    picked = set()
+    for n in numbers:
+        picked.update(range(max(0, n - 1 - NEAR), min(len(sentences), n + NEAR)))
+    return ' '.join(sentences[i] for i in sorted(picked))
+
+
+def check_words(headline, sentences, number, lenient=False):
+    """(버리는 이유 또는 None, 원문 어디에도 없는 낱말 목록). number는 근거 문장 번호 하나 또는 여러 개.
+    lenient: 정리·서술형처럼 여러 문장을 엮어 쓰는 글이면 근거 앞뒤 대목의 낱말은 섞은 것으로 치지 않는다 (O/X의 틀린 진술은 섞음이 오류 신호라 쓰지 않는다)."""
     numbers = number if isinstance(number, list) else [number]
     if is_english(' '.join(sentences[n - 1] for n in numbers)):
-        return _check_words_en(headline, sentences, numbers)
+        return _check_words_en(headline, sentences, numbers, lenient)
     context = nlp.squash(' '.join(context_of(sentences, n) for n in numbers))
     document = nlp.squash(' '.join(sentences))
+    near = nlp.squash(near_of(sentences, numbers)) if lenient else ''
     found = nlp.nouns(headline)
     actions = nlp.action_nouns(headline)
     new_words = []
@@ -139,7 +152,7 @@ def check_words(headline, sentences, number):
         if tag in nlp.NAME_TAGS:
             return '근거 문장에 없는 이름이나 용어', new_words
         # 동작을 나타내는 말("진행", "설치")은 풀어 쓰면 달라지므로, 다른 문장에 있어도 섞은 것으로 보지 않는다
-        if word in document and form not in actions:
+        if word in document and word not in near and form not in actions:
             return '다른 문장의 낱말을 섞음', new_words
         new_words.append(form)
     if found and len(new_words) * 2 > len(found):
@@ -243,12 +256,13 @@ def _check_meaning_en(text, sources):
     return None
 
 
-def _check_words_en(text, sentences, numbers):
+def _check_words_en(text, sentences, numbers, lenient=False):
     context = ' '.join(context_of(sentences, n) for n in numbers)
     document = ' '.join(sentences)
     context_words = {w.lower() for w in _en_words(context)}
     context_stems = {_en_stem(w) for w in _en_words(context)}
     document_stems = {_en_stem(w) for w in _en_words(document)}
+    near_stems = {_en_stem(w) for w in _en_words(near_of(sentences, numbers))} if lenient else set()
 
     def in_context(word):
         return word.lower() in context_words or any(_same_stem(_en_stem(word), s) for s in context_stems)
@@ -262,7 +276,7 @@ def _check_words_en(text, sentences, numbers):
     new = [w for w in content if not in_context(w)]
     for word in new:
         stem = _en_stem(word)
-        if len(stem) >= 5 and any(_same_stem(stem, s) for s in document_stems):
+        if len(stem) >= 5 and any(_same_stem(stem, s) for s in document_stems) and not any(_same_stem(stem, s) for s in near_stems):
             return '다른 문장의 낱말을 섞음', []
     if content and len(new) * 2 > len(content):
         return '원문에 없는 낱말이 너무 많음', new

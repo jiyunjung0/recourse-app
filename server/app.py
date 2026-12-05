@@ -283,23 +283,66 @@ def run_math(backend, sentences, formulas, subject, deadline=None):
         return [], ['계산 문제를 만들지 못함']
 
 
+ENRICH_MIN_SENTENCES = 6
+ENRICH_MIN_LEFT = 12       # 초. 남은 시간이 이보다 적으면 AI 보충을 하지 않는다
+
+
+def _ask(backend, messages, schema, parse):
+    if getattr(backend, 'schema_aware', False):
+        return parse(backend.complete(messages, schema=schema))
+    return parse(backend.complete(messages))
+
+
+def run_enrich(backend, sentences, subject, deadline=None, existing=()):
+    """
+    AI 보충: 자료에 없는 이유·원리를 풀어 쓴 설명과 심화 서술형을 만들고, 같은 모델이 한 번 더 검수해 지적된 것을 뺀다.
+    원문 밖 지식이므로 화면에 '원문 밖 설명'이라고 따로 표시한다. 실패해도 코스 만들기는 계속된다.
+    (설명 목록, 심화 서술형 목록, 버린 이유 목록)
+    """
+    if len(sentences) < ENRICH_MIN_SENTENCES:
+        return [], [], []
+    if deadline and time.monotonic() > deadline - ENRICH_MIN_LEFT:
+        return [], [], ['시간이 모자라 AI 보충을 하지 못함']
+    try:
+        messages = generator.build_enrich_messages(sentences, subject, verify.MAX_EXPLAINS, verify.MAX_SUPPLEMENT_ESSAYS)
+        raw = _ask(backend, messages, providers.ENRICH_SCHEMA, generator.parse_enrich)
+    except Exception as error:      # 원문은 로그에 남기지 않는다
+        log.error('AI 보충 만들기 실패: %s', type(error).__name__)
+        return [], [], ['AI 보충을 만들지 못함']
+    explains, essays, rejected = verify.check_enrich(sentences, raw, existing)
+    if not explains and not essays:
+        return [], [], rejected
+    if deadline and time.monotonic() > deadline - 3:
+        return [], [], rejected + ['시간이 모자라 검수하지 못해 보충을 내지 않음']
+    try:
+        flagged = _ask(backend, generator.build_review_messages(sentences, explains, essays), providers.REVIEW_SCHEMA, generator.parse_review)
+    except Exception as error:      # 검수를 못 하면 틀린 설명이 나갈 수 있으므로 내지 않는다
+        log.error('AI 보충 검수 실패: %s', type(error).__name__)
+        return [], [], rejected + ['검수하지 못해 보충을 내지 않음']
+    explains, essays, dropped = verify.apply_review(explains, essays, flagged.get('flagged'))
+    return explains, essays, rejected + ['검수에서 뺌 ' + d for d in dropped]
+
+
 def as_list(backend):
     if backend is None:
         return []
     return list(backend) if isinstance(backend, (list, tuple)) else [backend]
 
 
-def build_course(backends, sentences, material_type, subject, time_budget=None, formulas=()):
+def build_course(backends, sentences, material_type, subject, time_budget=None, formulas=(), enrich=True):
     """backends를 앞에서부터 쓰고, 하나도 쓸 만한 결과를 주지 못하면 Kiwi로 만든다. 자료에 수식(formulas)이 있으면 계산 문제도 만든다."""
     started = time.monotonic()
     deadline = started + time_budget if time_budget else None
     reason, attempts = '', 0
     # 계산 문제는 정리·문제 만들기와 겹치지 않으므로 동시에 시작해 기다리는 시간을 줄인다
-    pool, math_job = None, None
+    pool, math_job, enrich_job = None, None, None
     first = as_list(backends)[:1]
-    if first and (formulas or generator.has_numbers(sentences)):
-        pool = ThreadPoolExecutor(max_workers=1)
-        math_job = pool.submit(run_math, first[0], sentences, list(formulas or ()), subject, deadline)
+    if first:
+        pool = ThreadPoolExecutor(max_workers=2)
+        if formulas or generator.has_numbers(sentences):
+            math_job = pool.submit(run_math, first[0], sentences, list(formulas or ()), subject, deadline)
+        if enrich:
+            enrich_job = pool.submit(run_enrich, first[0], sentences, subject, deadline)
     for backend in as_list(backends):
         if attempts and deadline and time.monotonic() > deadline:
             break
@@ -315,13 +358,21 @@ def build_course(backends, sentences, material_type, subject, time_budget=None, 
                 maths, rejected_m = math_job.result()
             else:
                 maths, rejected_m = run_math(backend, sentences, list(formulas or ()), subject, deadline)
+            if enrich_job is not None and backend is first[0]:
+                explains, extra, rejected_x = enrich_job.result()
+            elif enrich:
+                explains, extra, rejected_x = run_enrich(backend, sentences, subject, deadline)
+            else:
+                explains, extra, rejected_x = [], [], []
+            asked = [e['question'] for e in result.get('essays', [])]
+            extra = [e for e in extra if all(verify.similarity(e['question'], q) < 0.6 for q in asked)]
             if pool:
                 pool.shutdown(wait=False)
-            result = dict(result, rejected=dict(result['rejected'], maths=rejected_m))
+            result = dict(result, rejected=dict(result['rejected'], maths=rejected_m, enrich=rejected_x))
             return {'ok': True, 'mode': 'ai', 'model': backend.name, 'attempts': attempts, 'topped_up': added, 'code_judges': code_judges, 'repaired': repaired, 'gap_regions': gap_regions, 'gap_added': gap_added,
-                    'note_points': total, 'note_copied': copied, 'maths': maths,
+                    'note_points': total, 'note_copied': copied, 'maths': maths, 'explains': explains, 'extra_essays': extra,
                     'ms': int((time.monotonic() - started) * 1000), **result}
-    return {'ok': True, 'mode': 'kiwi', 'model': '', 'fallback': reason, 'attempts': attempts, 'maths': [],
+    return {'ok': True, 'mode': 'kiwi', 'model': '', 'fallback': reason, 'attempts': attempts, 'maths': [], 'explains': [], 'extra_essays': [],
             'ms': int((time.monotonic() - started) * 1000), **verify.kiwi_course(sentences)}
 
 

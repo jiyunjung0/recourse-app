@@ -1734,6 +1734,7 @@
             token: 'mock:' + group, mock: true, group: group, item: m, subject: members[0].subject,
             headlines: [].concat.apply([], members.map(function (e) { return Headlines.build(e); })),
             first: false, notes: [].concat.apply([], members.map(function (e) { return Headlines.notes(e); })),
+            explains: [].concat.apply([], members.map(function (e) { return Headlines.explains(e); })),
             material: members.map(function (e) { return e.material; }).join('\n'), missed: {},
             questions: questions, steps: Course.sessionSteps(true), step: 0,
             sessionNo: Math.max.apply(null, members.map(function (e) { return e.sessions || 0; })) + 1,
@@ -1763,7 +1764,7 @@
         }
         S = {
             token: token, item: st.current, subject: courseTitle(e), headlines: headlines, first: !e.sessions,
-            notes: Headlines.notes(e), material: e.material, missed: {},
+            notes: Headlines.notes(e), explains: Headlines.explains(e), material: e.material, missed: {},
             questions: plan.questions, steps: plan.steps, step: 0,
             sessionNo: (e.sessions || 0) + 1, queue: [], index: 0, wrong: [], right: 0, retry: false, completed: false,
             from: current === 'session' ? 'today' : current, keywords: keywordsOf(Headlines.quiz(e))
@@ -1781,7 +1782,7 @@
         if (!e) return;
         S = {
             token: token, preview: true, subject: courseTitle(e), headlines: Headlines.build(e),
-            notes: Headlines.notes(e), material: e.material,
+            notes: Headlines.notes(e), explains: Headlines.explains(e), material: e.material,
             from: current === 'ready' ? 'today' : current, keywords: keywordsOf(Headlines.quiz(e))
         };
         show('session');
@@ -1955,12 +1956,34 @@
         return card;
     }
 
+    // AI 보충 설명: 자료에 없는 "왜"를 풀어 쓴 것. 원문이 아니라 AI의 지식이라 따로 표시하고, 누르면 관련 원문을 보여 준다
+    function explainCards(list, material) {
+        var box = el('section', 'explain-box');
+        box.appendChild(el('h2', 'read-sub', 'AI 보충 설명'));
+        box.appendChild(el('p', 'explain-warn', '자료에 없는 이유와 원리를 AI가 풀어 쓴 설명입니다. 원문이 아니라서 틀릴 수 있으니 시험 전에 교재와 한 번 맞춰 보세요.'));
+        list.forEach(function (x) {
+            var card = el('div', 'explain-card');
+            card.appendChild(el('h3', 'explain-title', x.title));
+            card.appendChild(el('p', 'explain-text', x.text));
+            if (x.sources && x.sources.length) {
+                var head = button('explain-src-toggle', '관련 원문 보기');
+                var src = sourceLines(x.sources, material, []);
+                foldable(head, src, false);
+                card.appendChild(head);
+                card.appendChild(src);
+            }
+            box.appendChild(card);
+        });
+        return box;
+    }
+
     function screenRead() {
         var hasNotes = S.notes.length > 0;
         var body = screen(S.preview ? (hasNotes ? '복습 정리' : '읽을거리') : Course.roundName(S.item), hasNotes ? '복습 정리' : '핵심 읽을거리', 'read');
         if (hasNotes) body.appendChild(el('p', 'read-hint', '항목을 누르면 근거 원문이 보입니다.' + (Object.keys(S.keywords).length ? ' 굵은 낱말은 빈칸 문제로 나옵니다.' : '')));
         else if (Object.keys(S.keywords).length) body.appendChild(el('p', 'read-hint', '굵게 표시한 낱말은 빈칸 문제로 나옵니다.'));
         S.notes.forEach(function (block, i) { body.appendChild(noteCard(block, i + 1, S.material)); });
+        if (S.explains && S.explains.length) body.appendChild(explainCards(S.explains, S.material));
         if (S.headlines.length) {
             if (hasNotes) body.appendChild(el('h2', 'read-sub', '원문 문장'));
             body.appendChild(readingList(S.headlines));
@@ -2040,7 +2063,9 @@
     */
     function essayBox(q, material, onChange, onGrade) {
         var card = el('div', 'p-card e-card');
-        card.appendChild(el('p', 'e-type', ESSAY_NAME[q.type] || ESSAY_NAME.explain));
+        var typeLine = el('p', 'e-type', ESSAY_NAME[q.type] || ESSAY_NAME.explain);
+        if (q.supplement) typeLine.appendChild(el('span', 'e-supp', 'AI 보충 심화 · 원문 밖 지식 포함'));
+        card.appendChild(typeLine);
         card.appendChild(el('p', 'e-q', q.text));
         var input = el('textarea', 'e-answer');
         input.rows = 4;
@@ -3077,7 +3102,7 @@
      나눠 만든 결과를 하나로 합쳐 단원 하나의 문제 은행으로 쓴다. 복습 회차마다 이 은행에서
      틀린 문제와 아직 안 푼 문제를 골라 모의고사처럼 낸다.
     */
-    var LIST_KEYS = ['headlines', 'quiz', 'notes', 'essays', 'judges', 'maths'];
+    var LIST_KEYS = ['headlines', 'quiz', 'notes', 'essays', 'judges', 'maths', 'explains', 'extra_essays'];
     function mergeGenerated(list) {
         var out = {}, seen = Object.create(null);
         LIST_KEYS.forEach(function (k) {
@@ -3091,6 +3116,8 @@
             });
         });
         if (!out.maths.length) delete out.maths;
+        if (!out.explains.length) delete out.explains;
+        if (!out.extra_essays.length) delete out.extra_essays;
         return out;
     }
     // generateParts의 결과(부분마다 하나)를 applyResult가 받는 모양 하나로 합친다
@@ -3163,10 +3190,11 @@
         entry.mode = d.mode === 'ai' ? 'ai' : 'kiwi';
         entry.model = d.model;
         entry.ms = d.ms;
-        var notes = d.notes || [], essays = d.essays || [];
+        var notes = d.notes || [], essays = (d.essays || []).concat(d.extra_essays || []);
         var judges = d.judges || [];
         entry.generated = { headlines: d.headlines, quiz: d.quiz, notes: notes, essays: essays, judges: judges };
         if (d.maths && d.maths.length) entry.generated.maths = d.maths;
+        if (d.explains && d.explains.length) entry.generated.explains = d.explains;
         var rejected = [].concat(d.rejected.headlines || [], d.rejected.quiz || [], d.rejected.notes || [], d.rejected.essays || [], d.rejected.judges || [], d.rejected.maths || []);
         entry.rejected = rejected.length;
         entry.rejectedWhy = countReasons(rejected);
@@ -3731,7 +3759,7 @@
 
     $('sampleBtn').addEventListener('click', function () {
         if (loadEntries().some(function (e) { return e.sample; })) return;
-        // "오늘 1차 복습"이 도착한 화면이 보이도록 하루 전에 등록한 자료로 만든다. 과목 2개, 단원 6개
+        // "오늘 1차 복습"이 도착한 화면이 보이도록 하루 전에 등록한 자료로 만든다. 과목 3개, 단원 7개
         var created = Course.addDays(today, -1);
         var exams = { '미시경제학': Course.addDays(today, 14), '심리학개론': Course.addDays(today, 21) };
         var first = window.RecourseSample;

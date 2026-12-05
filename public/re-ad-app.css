@@ -669,3 +669,12 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .path-toggle { display: block; margin: 6px auto 0; padding: 8px 16px; border: 0; border-radius: 999px; background: var(--track); color: var(--ink); font: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer; }
 .goal-pet svg { display: block; }
 
+
+/* AI 보충: 원문에 없는 설명과 심화 문제. 원문 정리와 구분되게 점선 테두리로 */
+.explain-box { margin-top: 18px; }
+.explain-warn { font-size: 0.8rem; color: var(--sub); margin: 0 0 10px; line-height: 1.5; }
+.explain-card { background: var(--card); border: 1.5px dashed var(--line); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 10px; }
+.explain-title { font-size: 0.98rem; font-weight: 800; margin: 0 0 6px; line-height: 1.4; }
+.explain-text { font-size: 0.92rem; line-height: 1.7; margin: 0 0 6px; color: var(--ink); word-break: keep-all; }
+.explain-src-toggle { background: none; border: 0; padding: 4px 0; min-height: 32px; font: inherit; font-size: 0.78rem; font-weight: 700; color: var(--sub); text-decoration: underline; cursor: pointer; }
+.e-supp { margin-left: 8px; font-weight: 700; color: var(--sub); }

@@ -5,6 +5,8 @@
 서버가 원문 확인(server/verify.py)을 이미 통과시킨 것만 담는다. 받은 결과는 JSON 파일(--from 폴더)로 두고 이 도구가 한 파일로 묶는다.
 
   python tools/build_sample_more.py --from <out_0.json ... out_4.json 이 있는 폴더>
+  python tools/build_sample_more.py --add <단원.json>     이미 만든 sample-more.js 에 단원 하나를 더하거나(같은 단원이면 바꾼다) 한다
+                                                      단원.json 은 {subject, unit, material, result} 꼴. AI 보충 설명과 심화 서술형(supplement)도 함께 담는다
 """
 import json
 import sys
@@ -12,12 +14,38 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = ROOT / 'public' / 'sample-more.js'
-KEYS = ['headlines', 'notes', 'essays', 'judges', 'quiz', 'maths']
+KEYS = ['headlines', 'notes', 'essays', 'judges', 'quiz', 'maths', 'explains']
 # 사람이 읽고 뺀 약한 빈칸. 정답이 문장 속 말로 짐작되거나("주의를 기울인"), 뜻이 분명하지 않거나("최소한"), 같은 문장에서 두 번 묻는 것
 DROP_QUIZ = {('기억의 종류', '인출'), ('기억의 종류', '주의'), ('탄력성과 소비자 잉여', '최소한')}
 
 
+def unit_of(d):
+    r = d['result']
+    if not r.get('ok'):
+        raise SystemExit('만들지 못했다')
+    gen = {k: r.get(k, []) for k in KEYS}
+    gen['essays'] = list(gen['essays']) + list(r.get('extra_essays', []))      # AI 보충 심화 문제(supplement)도 서술형으로 함께 담는다
+    gen['headlines'] = []
+    gen['quiz'] = [q for q in gen['quiz'] if (d['unit'], q['answer']) not in DROP_QUIZ]
+    if not gen['explains']:
+        del gen['explains']
+    return {'subject': d['subject'], 'unit': d['unit'], 'material': d['material'], 'generated': gen}
+
+
+def write(units):
+    head = '/* 샘플 단원(나머지). tools/build_sample_more.py 가 만든다. 직접 고치지 않는다. */' + chr(10)
+    body = 'window.RecourseSamples = ' + json.dumps(units, ensure_ascii=False, indent=1) + ';' + chr(10)
+    TARGET.write_text(head + body, encoding='utf-8', newline=chr(10))
+    print('만들었다:', TARGET, len(units), '개 단원')
+
+
 def main():
+    if '--add' in sys.argv:
+        new = unit_of(json.loads(Path(sys.argv[sys.argv.index('--add') + 1]).read_text(encoding='utf-8')))
+        text = TARGET.read_text(encoding='utf-8')
+        units = json.loads(text[text.index('[', text.index('window.RecourseSamples')):text.rindex(']') + 1])
+        units = [u for u in units if (u['subject'], u['unit']) != (new['subject'], new['unit'])] + [new]
+        return write(units)
     src = Path(sys.argv[sys.argv.index('--from') + 1])
     units = []
     for f in sorted(src.glob('out_*.json')):
@@ -29,9 +57,7 @@ def main():
         gen['headlines'] = []
         gen['quiz'] = [q for q in gen['quiz'] if (d['unit'], q['answer']) not in DROP_QUIZ]
         units.append({'subject': d['subject'], 'unit': d['unit'], 'material': d['material'], 'generated': gen})
-    TARGET.write_text('/* 샘플 단원(나머지 5개). tools/build_sample_more.py 가 만든다. 직접 고치지 않는다. */\n'
-                      'window.RecourseSamples = ' + json.dumps(units, ensure_ascii=False, indent=1) + ';\n', encoding='utf-8', newline='\n')
-    print('만들었다:', TARGET, len(units), '개 단원')
+    write(units)
 
 
 if __name__ == '__main__':

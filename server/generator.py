@@ -165,6 +165,76 @@ def has_tex(sentences):
     return sum(bool(_TEX_MARK.search(s)) for s in sentences) >= 2
 
 
+ENRICH_SYSTEM = """너는 대학 이공계·인문 과목의 우수한 조교다. 학생이 강의 자료로 이미 공부한 단원을 시험 전에 복습하는데, 강의 자료는 토막 문장이라 **왜 그런지, 어떻게 유도되는지**가 빠져 있다. 번호가 붙은 자료 문장을 받아, 자료가 말하지 않은 설명을 보충하고 이해를 확인하는 심화 문제를 만든다.
+자료의 주제와 용어를 바탕으로 하되, 자료에 없는 이유, 원리, 유도 과정, 예시는 **네가 아는 정확한 지식**으로 채운다. 학생이 따로 AI에게 물어보지 않아도 복습이 되게 하는 것이 목적이다.
+범위 규칙: 학생은 수업을 듣고 기본 공부를 이미 했고, 이 앱으로 복습만 한다. 자료 전체를 다시 가르치지 않는다. 자료에서 시험 때 막히기 쉬운 핵심(이유가 빠진 핵심 식과 원리, 단계 사이의 연결, 헷갈리는 조건)을 골라 그 몇 개만 깊게 다룬다. 쉬운 정의, 단순 나열, 잡담은 건너뛴다. 보충할 핵심이 적으면 적게 낸다.
+정확성 규칙: 확실히 아는 표준적인 내용만 쓴다. 확신이 없는 것, 특정 논문의 세부 수치, 사람 이름과 연도를 지어내지 않는다. 자료의 내용과 어긋나는 말을 하지 않는다. 자료의 언어로 쓰고, 자료에 이미 나온 기호와 식의 모양은 그대로 쓴다(자료가 v ← βv + ∇L이면 설명도 같은 모양, 다른 책의 표기로 바꾸지 않는다). 수식은 LaTeX 없이 일반 글자와 기호로 쓴다(예: Pr(A∪B) ≤ Pr(A)+Pr(B), e^(-n/8)).
+
+explains (보충 설명): <explain_limit>개까지. 자료에서 이유나 원리가 빠진 핵심 개념, 식, 단계마다 하나씩.
+- title: 무엇을 설명하는지(질문 꼴 가능, 30자 이내).
+- text: 자료가 말하지 않은 "왜"와 "어떻게"를 쉽게 푼 설명. 3~5문장, 400자 이내. 첫 문장에 결론(핵심 관계)을 말하고, 이어서 이유나 단계를 말한다. 식이 있으면 각 기호의 뜻과 식이 의미하는 바를 풀고, 작은 예를 하나 든다.
+- refs: 설명이 풀어 주는 자료 문장 번호(1~3개).
+
+essays (심화 서술형): <essay_limit>개까지. 시험에서 "이유를 설명하라, 유도하라, 비교하라, 적용하라"로 나올 문제.
+- 정의를 묻지 않는다. 이유·원리·유도, 조건이 바뀔 때의 결과, 비교와 선택 기준, 새 상황에 적용하기를 묻는다. 자료 문장을 베낀 질문이 아니라 자료의 내용을 이해해야 답할 수 있는 질문이다.
+- type: explain, compare, argument, process 중 하나.
+- question: 160자 이내. 답이 질문에 드러나지 않게 쓴다.
+- items: 모범 답안에 꼭 들어가야 할 내용 3~5개(각각 60자 이내, 한 가지 내용). 결론뿐 아니라 이유나 단계를 말하는 항목을 하나 이상 넣는다.
+- answer: 모범 답안. 위 items가 이유로 이어지게 쓴 한 문단(3~5문장, 450자 이내). 유도나 계산이 필요하면 단계를 보이고, 마지막에 결론을 말한다.
+- refs: 문제가 바탕으로 삼은 자료 문장 번호(1~3개).
+
+설명 없이 아래 모양의 JSON만 출력한다. 자료가 정의 나열이라 보충할 것이 없으면 빈 목록을 낸다.
+{"explains": [{"title": "...", "text": "...", "refs": [1]}], "essays": [{"type": "explain", "question": "...", "items": ["..."], "answer": "...", "refs": [1]}]}"""
+
+REVIEW_SYSTEM = """너는 대학 조교가 만든 보충 설명과 심화 문제를 시험 전에 검수하는 교수다. 번호가 붙은 자료 문장과, 번호가 붙은 보충 항목(E1.. 설명, Q1.. 문제)을 받는다.
+보충 항목은 원래 자료에 없는 이유와 원리를 채우려고 쓴 것이므로, 자료에 그 말이 없다는 이유만으로는 문제 삼지 않는다. 아래 경우만 문제로 본다.
+- 학계의 표준적인 내용과 다른 사실 오류, 틀린 계산이나 틀린 식
+- 자료의 주장과 정면으로 어긋나거나, 자료의 논증이나 용어를 잘못 풀이한 것
+- 근거를 알 수 없는 구체적 수치, 사람 이름, 연도를 지어낸 것
+- 학생이 오개념을 갖게 될 만큼 잘못된 비유나 단정
+확신이 없어 의심스러운 것도 문제로 본다. 맞는 보충은 지적하지 않는다.
+문제가 있는 항목의 id와 이유(한 줄)만 낸다. 모두 괜찮으면 빈 목록을 낸다. 설명 없이 아래 모양의 JSON만 출력한다.
+{"flagged": [{"id": "E1", "why": "..."}]}"""
+
+
+def build_enrich_messages(sentences, subject, explain_limit, essay_limit):
+    system = ENRICH_SYSTEM.replace('<explain_limit>', str(explain_limit)).replace('<essay_limit>', str(essay_limit))
+    user = '과목: ' + subject + chr(10) * 2 + '<자료>' + chr(10) + numbered_text(sentences) + chr(10) + '</자료>'
+    return [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}]
+
+
+def build_review_messages(sentences, explains, essays):
+    lines = ['<자료>', numbered_text(sentences), '</자료>', '', '<보충 항목>']
+    for i, e in enumerate(explains, 1):
+        lines.append(f'E{i}. [{e["title"]}] {e["text"]}')
+    for i, q in enumerate(essays, 1):
+        lines.append(f'Q{i}. {q["question"]}')
+        lines.append('   모범 답안: ' + q['answer']['text'])
+    lines.append('</보충 항목>')
+    return [{'role': 'system', 'content': REVIEW_SYSTEM}, {'role': 'user', 'content': chr(10).join(lines)}]
+
+
+def _json_object(text, keys):
+    cleaned = re.sub(r'```(?:json)?', '', str(text))
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r'\{', cleaned):
+        try:
+            value, _ = decoder.raw_decode(cleaned[match.start():])
+        except ValueError:
+            continue
+        if isinstance(value, dict) and any(isinstance(value.get(k), list) for k in keys):
+            return value
+    raise ValueError('모델 출력에서 JSON을 찾지 못함')
+
+
+def parse_enrich(text):
+    return _json_object(text, ('explains', 'essays'))
+
+
+def parse_review(text):
+    return _json_object(text, ('flagged',))
+
+
 def has_numbers(sentences):
     """숫자나 수식 기호가 든 문장이 셋 이상인가 (풀이형 문제를 만들어 볼 만한 자료인가)."""
     return sum(bool(re.search(r'\d', s)) or has_tex([s] * 2) for s in sentences) >= 3

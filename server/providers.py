@@ -75,6 +75,15 @@ MATH_SCHEMA = _object({
 })
 
 
+# AI 보충(원문에 없는 설명과 심화 서술형)과 그 검수의 답 모양
+ENRICH_SCHEMA = _object({
+    'explains': _array_of({'title': _TEXT, 'text': _TEXT, 'refs': _REFS}),
+    'essays': _array_of({'type': {'type': 'string', 'enum': ['explain', 'compare', 'argument', 'process']},
+                         'question': _TEXT, 'items': {'type': 'array', 'items': _TEXT}, 'answer': _TEXT, 'refs': _REFS}),
+})
+REVIEW_SCHEMA = _object({'flagged': _array_of({'id': _TEXT, 'why': _TEXT})})
+
+
 # 빠진 O/X, 서술형 모범 답안, 정리 요약만 다시 쓰게 할 때의 답 모양
 REPAIR_SCHEMA = _object({
     'judges': _array_of({'ref': {'type': 'integer'}, 'statement': _TEXT, 'truth': {'type': 'boolean'}}),
@@ -128,7 +137,10 @@ class ClaudeBackend:
         }
         response = self._create(request)
         # 길이 제한에 걸려 끊긴 답은 generator.parse_json이 끝까지 쓰인 항목만 건진다
-        return ''.join(block.text for block in response.content if block.type == 'text')
+        text = ''.join(block.text for block in response.content if block.type == 'text')
+        if not text.strip() and response.stop_reason == 'max_tokens':
+            raise ProviderError('max_tokens')      # 생각(CLAUDE_EFFORT를 높게 둔 경우)에 토큰을 다 써서 글이 비었다
+        return text
 
     def _create(self, request):
         if self.name in FALLBACK_MODELS:
