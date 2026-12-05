@@ -407,9 +407,9 @@
         return svg;
     }
 
-    // 코스 길: 듀오링고처럼 길 없이 납작한 단추가 살짝 굽이치며 이어진다.
-    // 단원 복습은 책, 과목 전체 복습은 보물상자, 끝낸 복습은 체크, 지금 할 복습은 색이 찬 별 단추와 "시작" 말풍선, 맨 끝은 목표일.
-    // 큰 물범이 지금 할 복습 옆에 앉아 있다. 접어 둔 복습은 "이후 복습" 줄을 눌러 펼친다
+    // 코스 길: 점선이 굽이치며 이어지고, 원 크기로 종류를 나눈다.
+    // 단원 복습은 작은 원, 과목 전체 복습은 "전체"가 적힌 큰 원, 끝낸 복습은 체크, 지금 할 복습은 색이 찬 원, 맨 끝은 목표일 별.
+    // 작은 물범이 지금 할 복습 옆에 있다. 접어 둔 복습은 "이후 복습" 줄을 눌러 펼친다
     function coursePath(events, finished, examDate, name, color, expanded, onMore) {
         var upcoming = events.filter(function (ev) { return ev.state !== 'done'; });
         var steps = [];
@@ -423,50 +423,49 @@
         }
         steps.push({ kind: 'goal' });
 
-        var W = 300, CX = 150, SWAY = 36, STEP = 60, TOP = 72, SIDE = 7;
-        var H = TOP + (steps.length - 1) * STEP + 44;
+        var W = 300, CX = 160, SWAY = 34, STEP = 56, TOP = 34;
+        var H = TOP + (steps.length - 1) * STEP + 36;
         var pos = steps.map(function (st, i) { return { x: CX + [0, -1, 0, 1][i % 4] * SWAY, y: TOP + i * STEP }; });
         var nowAt = -1;
         steps.forEach(function (st, i) { if (nowAt < 0 && st.ev && st.ev.state !== 'done') nowAt = i; });
-        var rim = shade(color, -0.22);
+        var rim = shade(color, -0.12);
+        var LINE = '#c9ccd3';
 
         var svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': name + ' 복습 코스: ' + steps.map(function (st) {
             return st.kind === 'goal' ? '목표일 ' + md(examDate) : (st.title || (md(st.ev.date) + (st.ev.big ? ' 전체 복습' : ' 단원 복습')));
         }).join(', ') });
         svg.setAttribute('class', 'path-svg');
 
-        function disc(x, y, r, face, edge) {
-            var ry = r * 0.62;
-            svg.appendChild(svgEl('ellipse', { cx: x, cy: y + SIDE, rx: r, ry: ry, fill: edge }));
-            svg.appendChild(svgEl('rect', { x: x - r, y: y, width: r * 2, height: SIDE, fill: edge }));
-            svg.appendChild(svgEl('ellipse', { cx: x, cy: y, rx: r, ry: ry, fill: face }));
+        // 점선 길: 점과 점 사이를 S자 곡선으로 잇는다. 지나온 구간은 과목 색
+        function curve(i) {
+            var p = pos[i], q = pos[i + 1], my = (p.y + q.y) / 2;
+            return 'M' + p.x + ' ' + p.y + ' C' + p.x + ' ' + my + ' ' + q.x + ' ' + my + ' ' + q.x + ' ' + q.y;
         }
-        function icon(kind, x, y, fill, faceColor) {
-            var g = svgEl('g', { transform: 'translate(' + x + ' ' + (y - 1) + ')' });
-            if (kind === 'check') g.appendChild(svgEl('path', { d: 'M-8 0 l5.5 5.5 l10.5 -11', fill: 'none', stroke: fill, 'stroke-width': 4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
-            if (kind === 'star') g.appendChild(svgEl('path', { d: 'M0 -11 l3.2 6.6 l7.2 1 l-5.3 5 l1.3 7.2 L0 5.4 l-6.4 3.4 l1.3 -7.2 l-5.3 -5 l7.2 -1 z', fill: fill }));
-            if (kind === 'book') {
-                g.appendChild(svgEl('path', { d: 'M-11 -7 Q-6 -9 -1.6 -6.5 V8 Q-6 5.5 -11 7.5 Z M11 -7 Q6 -9 1.6 -6.5 V8 Q6 5.5 11 7.5 Z', fill: fill }));
-            }
-            if (kind === 'chest') {
-                g.appendChild(svgEl('path', { d: 'M-11 -2 V-5 Q-11 -10 -6 -10 H6 Q11 -10 11 -5 V-2 Z', fill: fill }));
-                g.appendChild(svgEl('rect', { x: -11, y: -1, width: 22, height: 11, rx: 2, fill: fill }));
-                g.appendChild(svgEl('rect', { x: -2, y: 1.5, width: 4, height: 5, rx: 1, fill: faceColor }));
-            }
-            svg.appendChild(g);
+        var ahead = '', behind = '';
+        for (var k = 0; k < pos.length - 1; k++) {
+            if (nowAt < 0 || k < nowAt) behind += curve(k); else ahead += curve(k);
         }
-        function side(x, y, r, t1, t2) {
-            var tx = x - r - 12;
-            svg.appendChild(svgEl('text', { x: tx, y: y - 1, 'text-anchor': 'end', 'font-size': 13.5, 'font-weight': 800, fill: 'var(--ink)' }, t1));
-            if (t2) svg.appendChild(svgEl('text', { x: tx, y: y + 15, 'text-anchor': 'end', 'font-size': 11.5, 'font-weight': 600, fill: 'var(--sub)' }, t2));
+        var dots = { fill: 'none', 'stroke-width': 3.4, 'stroke-linecap': 'round', 'stroke-dasharray': '0.1 8.5' };
+        if (ahead) svg.appendChild(svgEl('path', Object.assign({ d: ahead, stroke: LINE }, dots)));
+        if (behind) svg.appendChild(svgEl('path', Object.assign({ d: behind, stroke: color }, dots)));
+
+        function node(x, y, r, face, edge) {
+            svg.appendChild(svgEl('circle', { cx: x, cy: y, r: r, fill: face, stroke: edge, 'stroke-width': 2.6 }));
         }
-        var GRAY = '#e6e7ea', GRAY_RIM = '#cfd1d6', GRAY_ICON = '#b3b6bd';
+        function check(x, y, k) {
+            svg.appendChild(svgEl('path', { d: 'M' + (x - 4.2 * k) + ' ' + (y + 0.4 * k) + ' l' + (3 * k) + ' ' + (3.2 * k) + ' l' + (5.6 * k) + ' ' + (-6.2 * k), fill: 'none', stroke: '#ffffff', 'stroke-width': 2.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+        }
+        function side(x, r, y, t1, t2, c1) {
+            var tx = x - r - 14;
+            svg.appendChild(svgEl('text', { x: tx, y: y - 1, 'text-anchor': 'end', 'font-size': 13.5, 'font-weight': 800, fill: c1 || 'var(--ink)' }, t1));
+            if (t2) svg.appendChild(svgEl('text', { x: tx, y: y + 14, 'text-anchor': 'end', 'font-size': 11.5, 'font-weight': 600, fill: 'var(--sub)' }, t2));
+        }
 
         steps.forEach(function (st, i) {
             var x = pos[i].x, y = pos[i].y;
             if (st.kind === 'more') {
-                [-9, 0, 9].forEach(function (dx) { svg.appendChild(svgEl('circle', { cx: x + dx, cy: y, r: 3, fill: GRAY_RIM })); });
-                svg.appendChild(svgEl('text', { x: x - 28, y: y + 5, 'text-anchor': 'end', 'font-size': 12.5, 'font-weight': 700, fill: 'var(--sub)' }, st.title + (st.up ? ' ▴' : ' ▾')));
+                node(x, y, 5, '#ffffff', LINE);
+                svg.appendChild(svgEl('text', { x: x - 20, y: y + 5, 'text-anchor': 'end', 'font-size': 12.5, 'font-weight': 700, fill: 'var(--sub)' }, st.title + (st.up ? ' ▴' : ' ▾')));
                 var hit = svgEl('rect', { x: 0, y: y - 22, width: W, height: 44, fill: 'transparent' });
                 hit.style.cursor = 'pointer';
                 hit.addEventListener('click', onMore);
@@ -474,45 +473,42 @@
                 return;
             }
             if (st.kind === 'done') {
-                disc(x, y, 22, color, rim); icon('check', x, y, '#ffffff', color);
-                side(x, y, 22, '완료', finished + '번');
+                node(x, y, 12, color, rim); check(x, y, 1);
+                side(x, 12, y, '완료', finished + '번');
                 return;
             }
             if (st.kind === 'goal') {
-                disc(x, y, 30, '#3b3b42', '#212126'); icon('star', x, y, '#ffd35c', '#3b3b42');
-                side(x, y, 30, mdw(examDate), '목표일 · ' + whenText(examDate));
+                node(x, y, 20, '#2b2b31', '#2b2b31');
+                svg.appendChild(svgEl('path', { transform: 'translate(' + x + ' ' + y + ') scale(0.62) translate(' + (-x) + ' ' + (-y) + ')', d: 'M' + x + ' ' + (y - 12) + ' l3.6 7.4 l8.1 1.2 l-5.9 5.7 l1.4 8 L' + x + ' ' + (y + 8) + ' l-7.2 3.8 l1.4 -8 l-5.9 -5.7 l8.1 -1.2 z', fill: '#ffd35c' }));
+                side(x, 20, y, mdw(examDate), '목표일 · ' + whenText(examDate));
                 return;
             }
-            var ev = st.ev, big = st.kind === 'big', r = big ? 30 : 26, isDone = ev.state === 'done', missed = ev.state === 'missed', now = i === nowAt;
+            var ev = st.ev, big = st.kind === 'big', r = big ? 20 : 12, isDone = ev.state === 'done', missed = ev.state === 'missed', now = i === nowAt;
             if (isDone) {
-                disc(x, y, r, color, rim); icon('check', x, y, '#ffffff', color);
+                node(x, y, r, color, rim); check(x, y, big ? 1.3 : 1);
             } else if (now) {
-                svg.appendChild(svgEl('ellipse', { cx: x, cy: y + 3, rx: r + 9, ry: r * 0.62 + 8, fill: 'none', stroke: color, 'stroke-width': 3, opacity: 0.45 }));
-                disc(x, y, r, color, rim); icon(big ? 'chest' : 'star', x, y, '#ffffff', color);
-                // 말풍선: 오늘이면 "시작", 아니면 날짜
-                var label = ev.date === today ? '시작' : md(ev.date);
-                var bw = Math.max(50, label.length * 12 + 22), by = y - r * 0.62 - 38;
-                svg.appendChild(svgEl('rect', { x: x - bw / 2, y: by, width: bw, height: 26, rx: 8, fill: color }));
-                svg.appendChild(svgEl('path', { d: 'M' + (x - 6) + ' ' + (by + 25) + ' L' + x + ' ' + (by + 32) + ' L' + (x + 6) + ' ' + (by + 25) + ' Z', fill: color }));
-                svg.appendChild(svgEl('text', { x: x, y: by + 18, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 800, fill: '#ffffff' }, label));
+                svg.appendChild(svgEl('circle', { cx: x, cy: y, r: r + 6, fill: 'none', stroke: color, 'stroke-width': 2.4, opacity: 0.45 }));
+                node(x, y, r, color, rim);
+                if (big) svg.appendChild(svgEl('text', { x: x, y: y + 4.5, 'text-anchor': 'middle', 'font-size': 12.5, 'font-weight': 800, fill: '#ffffff' }, '전체'));
             } else if (missed) {
-                disc(x, y, r, '#fbe9c7', '#e3b569'); icon(big ? 'chest' : 'book', x, y, '#d9a557', '#fbe9c7');
+                node(x, y, r, '#fbe9c7', '#d9a557');
+                if (big) svg.appendChild(svgEl('text', { x: x, y: y + 4.5, 'text-anchor': 'middle', 'font-size': 12.5, 'font-weight': 800, fill: '#8a5a12' }, '전체'));
             } else {
-                disc(x, y, r, GRAY, GRAY_RIM); icon(big ? 'chest' : 'book', x, y, GRAY_ICON, GRAY);
+                node(x, y, r, '#ffffff', big ? color : LINE);
+                if (big) svg.appendChild(svgEl('text', { x: x, y: y + 4.5, 'text-anchor': 'middle', 'font-size': 12.5, 'font-weight': 800, fill: rim }, '전체'));
             }
-            if (!now) side(x, y, r, mdw(ev.date), big ? '전체 복습' : whenText(ev.date));
+            side(x, r, y, ev.date === today ? '오늘' : mdw(ev.date), ev.date === today ? (big ? '전체 복습' : '시작하기') : (big ? '전체 복습 · ' + whenText(ev.date) : whenText(ev.date)), now ? rim : (missed ? 'var(--warn-ink)' : null));
         });
 
-        // 큰 물범: 지금 할 복습 옆에 앉아 살짝 들썩인다
+        // 작은 물범: 지금 할 복습 옆에 있다
         if (nowAt >= 0) {
-            var np = pos[nowAt], rr = steps[nowAt].kind === 'big' ? 30 : 26, size = 82;
-            var px = Math.min(W - size - 2, np.x + rr + 16);
+            var np = pos[nowAt], rr = steps[nowAt].kind === 'big' ? 20 : 12, size = 42;
             var holder = svgEl('g', {});
             var pet = petSvg(color, size);
-            pet.setAttribute('x', px);
-            pet.setAttribute('y', np.y - size / 2 + 6);
+            pet.setAttribute('x', Math.min(W - size - 2, np.x + rr + 12));
+            pet.setAttribute('y', np.y - size / 2 - 2);
             holder.appendChild(pet);
-            if (!(window.Runner && Runner.reduced)) holder.appendChild(svgEl('animateTransform', { attributeName: 'transform', type: 'translate', values: '0 0;0 -4;0 0', dur: '1.4s', repeatCount: 'indefinite' }));
+            if (!(window.Runner && Runner.reduced)) holder.appendChild(svgEl('animateTransform', { attributeName: 'transform', type: 'translate', values: '0 0;0 -3;0 0', dur: '1.4s', repeatCount: 'indefinite' }));
             svg.appendChild(holder);
         }
         return svg;
