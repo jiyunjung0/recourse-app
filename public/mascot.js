@@ -40,10 +40,17 @@
      options.running: 지느러미·날개·다리를 움직인다. options.blink: 눈을 깜빡인다.
     */
     function markup(which, gradientId, options) {
-        var d = DEF[get(which)];
+        var d0 = DEF[get(which)], d = {};
+        Object.keys(d0).forEach(function (k) { d[k] = d0[k]; });
+        // options.body: 몸을 이 색으로 칠한다(로고의 검정, 과목 색). stroke는 테두리, eye·nose·blush는 얼굴 색
+        if (options && options.eye) d.eye = options.eye;
+        if (options && options.nose) d.tint = options.nose;
+        if (options && options.blush) d.blush = options.blush;
+        var bodyFill = options && options.body ? options.body : 'url(#' + gradientId + ')';
+        var lineColor = options && options.stroke ? options.stroke : d0.tint;
         var run = !!(options && options.running);
         // 흰 몸의 칠과 테두리
-        var clay = 'fill="url(#' + gradientId + ')" stroke="' + d.tint + '" stroke-width="' + ((options && options.line) || 1.8) + '"';
+        var clay = 'fill="' + bodyFill + '" stroke="' + lineColor + '" stroke-width="' + ((options && options.line) || 1.8) + '"';
         var out = '<defs><radialGradient id="' + gradientId + '" cx="42%" cy="28%" r="82%">' +
             '<stop offset="0%" stop-color="#FFFFFF"/><stop offset="55%" stop-color="#FCFDFF"/>' +
             '<stop offset="100%" stop-color="' + d.edge + '"/></radialGradient></defs>';

@@ -655,3 +655,8 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .note-row.fresh .note-main strong { font-weight: 800; }
 .note-main em { font-style: normal; font-size: 0.76rem; color: var(--sub); }
 .note-go { font-size: 0.8rem; font-weight: 800; }
+
+/* 코스 길 펼치기 */
+.path-wrap { margin-top: 4px; }
+.path-toggle { display: block; margin: 6px auto 0; padding: 8px 16px; border: 0; border-radius: 999px; background: var(--track); color: var(--ink); font: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer; }
+.goal-pet svg { display: block; }
