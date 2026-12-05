@@ -1772,7 +1772,7 @@
         ReadAd.track(e.sample ? 'report_preview' : 'report_open', e.sample ? '' : token, 'app;round=' + (st.current.index + 1));
         show('session');
         // 처음 복습은 읽고 나서 문제를 풀고, 그다음부터는 문제를 먼저 푼 뒤 틀린 부분을 다시 읽는다
-        if (S.first && S.steps[0] === 'quiz' && (S.notes.length || S.headlines.length)) screenRead();
+        if (S.first && S.steps[0] === 'quiz' && (S.notes.length || S.headlines.length)) { S.readFirst = true; screenRead(); }
         else runStep();
     }
 
@@ -1806,6 +1806,7 @@
         box.hidden = !!S.preview;
         if (S.preview) return;
         var list = S.steps.slice();
+        if (S.readFirst) list.unshift('read');       // 처음 복습은 읽기부터
         if (current === 'retry') list.push('retry');
         var at = current === 'result' ? list.length : list.indexOf(current);
         list.forEach(function (name, i) {
@@ -1872,7 +1873,7 @@
                     b.setAttribute('aria-expanded', String(!src.hidden));
                 });
                 if (h.extra && h.extra.length) {
-                    src.appendChild(el('span', 'read-extra', '원문에 없는 낱말: ' + h.extra.join(', ')));
+                    src.appendChild(el('span', 'read-extra', '원문에 없는 낱말: ' + Array.from(new Set(h.extra)).join(', ')));
                 }
                 li.appendChild(src);
             }
@@ -1936,7 +1937,7 @@
             li.appendChild(row);
             var below = el('div', 'note-below');
             if (point.verbatim) below.appendChild(el('span', 'note-tag soft', '원문 그대로'));
-            if (point.extra && point.extra.length) below.appendChild(el('span', 'read-extra', '원문에 없는 낱말: ' + point.extra.join(', ')));
+            if (point.extra && point.extra.length) below.appendChild(el('span', 'read-extra', '원문에 없는 낱말: ' + Array.from(new Set(point.extra)).join(', ')));
             var src = sourceLines(wrong || point.sources, material, wordsFor(point));
             foldable(head, src, !!wrong);
             below.appendChild(src);

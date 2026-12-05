@@ -13,6 +13,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = ROOT / 'public' / 'sample-more.js'
 KEYS = ['headlines', 'notes', 'essays', 'judges', 'quiz', 'maths']
+# 사람이 읽고 뺀 약한 빈칸. 정답이 문장 속 말로 짐작되거나("주의를 기울인"), 뜻이 분명하지 않거나("최소한"), 같은 문장에서 두 번 묻는 것
+DROP_QUIZ = {('기억의 종류', '인출'), ('기억의 종류', '주의'), ('탄력성과 소비자 잉여', '최소한')}
 
 
 def main():
@@ -25,6 +27,7 @@ def main():
             raise SystemExit(f'{f.name}: 만들지 못했다')
         gen = {k: r.get(k, []) for k in KEYS}
         gen['headlines'] = []
+        gen['quiz'] = [q for q in gen['quiz'] if (d['unit'], q['answer']) not in DROP_QUIZ]
         units.append({'subject': d['subject'], 'unit': d['unit'], 'material': d['material'], 'generated': gen})
     TARGET.write_text('/* 샘플 단원(나머지 5개). tools/build_sample_more.py 가 만든다. 직접 고치지 않는다. */\n'
                       'window.RecourseSamples = ' + json.dumps(units, ensure_ascii=False, indent=1) + ';\n', encoding='utf-8', newline='\n')
