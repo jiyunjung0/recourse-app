@@ -29,7 +29,7 @@ MAX_TITLE_LENGTH = 40
 MAX_QUESTION_LENGTH = 160
 ESSAY_TYPES = ('explain', 'compare', 'argument', 'process')
 # O/X 판단 문제의 최대 개수: (이 길이까지, 개수)
-JUDGE_SIZES = [(600, 2), (4000, 4), (10 ** 9, 6)]
+JUDGE_SIZES = [(600, 2), (4000, 6), (10 ** 9, 8)]
 MAX_STATEMENT_LENGTH = 130
 MIN_SIMILAR, MAX_SIMILAR = 0.5, 0.97     # 틀린 진술은 원문과 꽤 비슷하되 같지는 않아야 한다 (한 곳만 바꾼 것)
 # 틀린 진술이 원문과 어긋난다고 코드가 확인할 수 있는 이유들 (meaning.py의 확인 규칙이 찾아낸 것)
@@ -482,6 +482,8 @@ def check_judge(sentences, item, seen_sources):
     if truth:
         if problem:
             return None, problem
+        if copy_score(statement, [source]) >= COPY_LIMIT:
+            return None, '원문을 그대로 옮긴 맞는 진술'
     else:
         if problem not in DISTORTIONS:
             return None, '틀린 진술이 원문과 어긋나는지 확인할 수 없음'
@@ -507,7 +509,21 @@ def check_judges(sentences, value, limit):
         elif len(out) < limit:
             seen.add(nlp.squash(judge['text']))
             out.append(judge)
-    return out, rejected
+    return _balanced(out, rejected), rejected
+
+
+def _balanced(judges, rejected):
+    '''맞는 진술이 틀린 진술보다 하나를 넘게 많으면 뒤의 맞는 진술을 뺀다. 전부 O면 찍기만 해도 만점이 된다.'''
+    allowed = sum(not j['truth'] for j in judges) + 1
+    kept, trues = [], 0
+    for judge in judges:
+        if judge['truth']:
+            trues += 1
+            if trues > allowed:
+                rejected.append('맞는 진술이 너무 많아 균형을 맞춤')
+                continue
+        kept.append(judge)
+    return kept
 
 
 def essay_stats(result):
@@ -710,6 +726,72 @@ def kiwi_course(sentences):
             quiz.append(best)
     return {'headlines': headlines, 'notes': [], 'essays': [], 'judges': [], 'quiz': quiz,
             'rejected': {'headlines': [], 'quiz': [], 'notes': [], 'essays': [], 'judges': []}}
+
+
+# 틀린 진술을 코드로 만들 때 한 곳만 바꾸는 말들. 방향이나 정도를 뒤집는 것만 둔다
+_FLIPS = [('작으면', '크면'), ('크면', '작으면'), ('작은', '큰'), ('큰', '작은'), ('작을수록', '클수록'), ('클수록', '작을수록'),
+          ('높으면', '낮으면'), ('낮으면', '높으면'), ('높을수록', '낮을수록'), ('낮을수록', '높을수록'), ('높아', '낮아'), ('낮아', '높아'),
+          ('빨라', '느려'), ('느려', '빨라'), ('증가', '감소'), ('감소', '증가'), ('늘어', '줄어'), ('줄어', '늘어'),
+          ('줄이', '늘리'), ('늘리', '줄이'), ('줄인', '늘린'), ('늘린', '줄인'), ('줄여', '늘려'), ('늘려', '줄여'), ('줄고', '늘고'), ('늘고', '줄고'),
+          ('양수', '음수'), ('음수', '양수')]
+
+
+def _flipped(sentence):
+    """문장의 말 하나를 반대로 바꾼 글들 (바꿀 말이 없으면 빈 목록)"""
+    out = []
+    for before, after in _FLIPS:
+        found = re.search('(?<![가-힣])' + before, sentence)
+        if found:
+            out.append(sentence[:found.start()] + after + sentence[found.end():])
+    return out
+
+
+def add_code_judges(result, sentences):
+    """
+    O/X를 코드로 채운다. AI가 쓴 틀린 진술은 코드가 어긋남을 확인하지 못해 많이 버려진다. 틀린 진술이 모자라면 AI가 서술형과
+    정리의 근거로 쓴(중요하다고 본) 문장의 말 하나를 반대로 바꿔 만들고, AI의 진술과 같은 확인(check_judge)을 통과한 것만 쓴다.
+    틀린 진술이 맞는 진술보다 둘 넘게 많아지면, 같은 근거 문장 가운데 쓰지 않은 것을 원문 그대로 "맞는 진술"로 채운다.
+    (결과, 더한 수)를 돌려준다. 더한 항목은 by='code'로 표시한다.
+    """
+    limit = judge_limit(sentences)
+    judges = list(result.get('judges', []))
+    index = {}
+    for i, sentence in enumerate(sentences):
+        index.setdefault(sentence, i + 1)
+    seen = {index[j['sentence']] for j in judges if j['sentence'] in index}
+    sources = [s for essay in result.get('essays', []) for item in essay['items'] for s in item['sources']]
+    sources += [s for block in result.get('notes', []) for point in block['points'] for s in point['sources']]
+    sources = list(dict.fromkeys(sources))
+    added = 0
+
+    def count(truth):
+        return sum(j['truth'] is truth for j in judges)
+
+    for source in sources:
+        if len(judges) >= limit or count(False) >= (limit + 1) // 2:
+            break
+        ref = index.get(source)
+        if not ref or ref in seen:
+            continue
+        for statement in _flipped(source):
+            judge, _reason = check_judge(sentences, {'ref': ref, 'statement': statement, 'truth': False}, seen)
+            if judge:
+                judges.append(dict(judge, by='code'))
+                added += 1
+                break
+    for source in sources:
+        if len(judges) >= limit or count(True) >= count(False) - 1:
+            break
+        ref = index.get(source)
+        if ref and ref not in seen and len(source) <= MAX_STATEMENT_LENGTH and not has_loose_symbol(source):
+            seen.add(ref)
+            judges.append({'text': source, 'truth': True, 'sentence': source, 'by': 'code'})
+            added += 1
+    quiz = list(result.get('quiz', []))
+    excess = len(quiz) + len(result.get('essays', [])) + len(judges) - limits(sentences)[1]
+    if added and excess > 0:
+        quiz = quiz[:max(0, len(quiz) - excess)]       # 문제 수 상한을 넘기지 않도록 뒤의 빈칸을 줄인다
+    return dict(result, judges=judges, quiz=quiz), added
 
 
 def top_up(result, sentences):

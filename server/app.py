@@ -57,6 +57,8 @@ MAX_ATTEMPTS = 2         # 모델 하나에 묻는 횟수 (처음 + 실패했을
 COPY_RETRY_AT = 0.5      # 정리 문장 중 원문을 옮긴 것이 이 비율을 넘으면 구조로 다시 정리하게 한다
 GAP_EXTRA = {'notes': 3, 'essays': 1, 'quiz': 10, 'judges': 2}      # 빠진 범위를 채우느라 단원의 최대 개수를 넘기는 한도
 ESSAY_RETRY_AT = 0.25    # 서술형 채점 항목 중 원문으로 바뀐 것이 이 비율을 넘으면, 항목의 근거를 바로잡아 다시 쓰게 한다
+ESSAY_MIN_COUNT = 3      # 문장이 ESSAY_FEW_SENTENCES개 이상인데 서술형이 이보다 적게 남으면 한 번 더 쓰게 한다
+ESSAY_FEW_SENTENCES = 8
 ESSAY_MIN_ITEMS = 4      # 채점 항목이 이보다 적으면 비율을 따지지 않는다
 COPY_MIN_POINTS = 4      # 정리 문장이 이보다 적으면 비율을 따지지 않는다
 TIME_BUDGET = 55         # 초. 이만큼 지났으면 AI를 더 부르지 않고 Kiwi로 만든다 (API를 쓸 때)
@@ -157,14 +159,16 @@ def run_model(backend, sentences, material_type, subject, deadline=None):
                 essay_ratio = replaced / items if items else 0
                 copy_wrong = total >= COPY_MIN_POINTS and ratio > COPY_RETRY_AT
                 essay_wrong = items >= ESSAY_MIN_ITEMS and essay_ratio > ESSAY_RETRY_AT
-                score = (ratio if total >= COPY_MIN_POINTS else 0) + (essay_ratio if items >= ESSAY_MIN_ITEMS else 0)
+                few = len(sentences) >= ESSAY_FEW_SENTENCES and 0 < len(result['essays']) < ESSAY_MIN_COUNT      # 사실만 나열한 자료는 서술형이 없을 수 있다
+                score = ((ratio if total >= COPY_MIN_POINTS else 0) + (essay_ratio if items >= ESSAY_MIN_ITEMS else 0)
+                         + (0.34 * (ESSAY_MIN_COUNT - len(result['essays'])) if few else 0))
                 # 덜 옮긴 쪽을 쓴다. 단 서술형 문제가 둘 넘게 줄어든 쪽은 범위가 좁아지므로 쓰지 않는다
                 if best is None or (score < best[0] and len(result['essays']) + 2 > len(best[1]['essays'])):
                     best = (score, result)
-                if not copy_wrong and not essay_wrong:
+                if not copy_wrong and not essay_wrong and not few:
                     break
                 reason = 'copied'
-                note = ' '.join(n for n, wrong in ((generator.COPY_NOTE, copy_wrong), (generator.ESSAY_NOTE, essay_wrong)) if wrong)
+                note = ' '.join(n for n, wrong in ((generator.COPY_NOTE, copy_wrong), (generator.ESSAY_NOTE, essay_wrong), (generator.ESSAY_FEW_NOTE, few)) if wrong)
             else:
                 reason, note = 'nothing_passed', generator.RETRY_NOTE
         messages = generator.retry_messages(base, text, note)
@@ -231,9 +235,10 @@ def build_course(backends, sentences, material_type, subject, time_budget=None):
         attempts += tried
         if result:
             result, gap_added, gap_regions = fill_gaps(backend, result, sentences, material_type, subject, deadline)
+            result, code_judges = verify.add_code_judges(result, sentences)
             result, added = verify.top_up(result, sentences)
             total, copied = verify.copy_stats(result)
-            return {'ok': True, 'mode': 'ai', 'model': backend.name, 'attempts': attempts, 'topped_up': added, 'gap_regions': gap_regions, 'gap_added': gap_added,
+            return {'ok': True, 'mode': 'ai', 'model': backend.name, 'attempts': attempts, 'topped_up': added, 'code_judges': code_judges, 'gap_regions': gap_regions, 'gap_added': gap_added,
                     'note_points': total, 'note_copied': copied,
                     'ms': int((time.monotonic() - started) * 1000), **result}
     return {'ok': True, 'mode': 'kiwi', 'model': '', 'fallback': reason, 'attempts': attempts,

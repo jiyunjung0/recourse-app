@@ -473,6 +473,112 @@ class EssayRetryTest(unittest.TestCase):
             self.assertIn(phrase, generator.ESSAY_NOTE)
 
 
+class CodeJudgeTest(unittest.TestCase):
+    """AI가 쓴 틀린 진술이 모자라면, 중요한 문장의 말 하나를 반대로 바꿔 만든다. 같은 확인을 통과한 것만 쓴다."""
+    TEXT = ['층이 깊어지면 1보다 작은 미분값이 계속 곱해져 기울기가 0에 가까워진다.',
+            '소프트맥스는 점수 벡터를 모든 원소가 양수이고 합이 1인 확률 분포로 바꾼다.',
+            '드롭아웃은 학습 중 뉴런을 무작위로 꺼서 특정 뉴런에 대한 의존을 줄인다.',
+            '학습률은 한 번의 갱신에서 매개변수를 얼마나 옮길지 정하는 값이다.',
+            '렐루는 음수 입력에서 기울기가 0이라 뉴런이 죽을 수 있다.']
+    SENTENCES = verify.split_sentences('\n'.join(TEXT))
+
+    def result(self, sources, judges=()):
+        item = {'text': '요점', 'sources': list(sources), 'extra': []}
+        return {'notes': [{'title': '정리', 'kind': 'list', 'points': [item]}], 'essays': [], 'judges': list(judges), 'quiz': []}
+
+    def test_false_statements_are_built_from_sentences_the_ai_used(self):
+        out, added = verify.add_code_judges(self.result(self.SENTENCES[:3]), self.SENTENCES)
+        self.assertEqual(added, len(out['judges']))
+        self.assertEqual(added, (verify.judge_limit(self.SENTENCES) + 1) // 2)        # 틀린 진술은 전체 상한의 절반까지
+        for j in out['judges']:
+            self.assertEqual((j['truth'], j['by']), (False, 'code'))
+            self.assertIn(j['sentence'], self.SENTENCES[:3])
+            self.assertNotEqual(j['text'], j['sentence'])
+            self.assertGreaterEqual(verify.similarity(j['text'], j['sentence']), verify.MIN_SIMILAR)
+
+    def test_a_statement_made_by_code_really_contradicts_the_source(self):
+        out, _ = verify.add_code_judges(self.result([self.SENTENCES[1]]), self.SENTENCES)
+        self.assertEqual([j['text'] for j in out['judges']], ['소프트맥스는 점수 벡터를 모든 원소가 음수이고 합이 1인 확률 분포로 바꾼다.'])
+
+    def test_sentences_the_ai_did_not_use_are_left_alone(self):
+        out, added = verify.add_code_judges(self.result([self.SENTENCES[3]]), self.SENTENCES)      # 바꿀 말이 없는 문장
+        self.assertEqual((added, out['judges']), (0, []))
+
+    def test_nothing_is_added_when_false_statements_are_enough(self):
+        limit = verify.judge_limit(self.SENTENCES)
+        have = [{'text': '가', 'truth': False, 'sentence': self.SENTENCES[3]} for _ in range((limit + 1) // 2)]
+        out, added = verify.add_code_judges(self.result(self.SENTENCES[:3], have), self.SENTENCES)
+        self.assertEqual((added, len(out['judges'])), (0, len(have)))
+
+    def test_a_sentence_that_already_has_a_judge_gets_no_second_one(self):
+        have = [{'text': '이미 있음', 'truth': True, 'sentence': self.SENTENCES[1]}]
+        out, _ = verify.add_code_judges(self.result([self.SENTENCES[1]], have), self.SENTENCES)
+        self.assertEqual(len(out['judges']), 1)
+
+    def test_many_false_statements_are_balanced_with_true_ones_from_the_same_sentences(self):
+        original = verify.JUDGE_SIZES
+        verify.JUDGE_SIZES = [(10 ** 9, 6)]
+        try:
+            out, added = verify.add_code_judges(self.result(self.SENTENCES), self.SENTENCES)
+        finally:
+            verify.JUDGE_SIZES = original
+        truths = [j['truth'] for j in out['judges']]
+        self.assertEqual((truths.count(False), truths.count(True)), (3, 2))
+        for j in out['judges']:
+            if j['truth']:
+                self.assertEqual(j['text'], j['sentence'])           # 원문 그대로의 맞는 진술
+        self.assertEqual(added, 5)
+
+    def test_extra_judges_make_room_by_trimming_cloze(self):
+        result = self.result(self.SENTENCES[:3])
+        result['quiz'] = [{'text': '문제', 'answer': '답', 'sentence': self.SENTENCES[3]} for _ in range(verify.limits(self.SENTENCES)[1])]
+        out, added = verify.add_code_judges(result, self.SENTENCES)
+        self.assertGreater(added, 0)
+        self.assertLessEqual(len(out['quiz']) + len(out['judges']), verify.limits(self.SENTENCES)[1])
+
+
+class EssayCountTest(unittest.TestCase):
+    """문장이 충분한데 서술형이 너무 적게 남으면 한 번 더 쓰게 하고, 더 많이 남긴 쪽을 쓴다."""
+    TEXT = EssayRetryTest.TEXT + [
+        '드롭아웃은 학습 중 뉴런을 무작위로 꺼서 특정 뉴런에 대한 의존을 줄인다.',
+        '가중치 감쇠는 가중치의 크기에 벌점을 주어 모델이 복잡해지는 것을 막는다.',
+        '소프트맥스는 점수를 합이 1인 확률 분포로 바꾼다.',
+    ]
+    SENTENCES = verify.split_sentences('\n'.join(TEXT))
+
+    def essay(self, question, items):
+        return {'type': 'explain', 'question': question, 'items': items}
+
+    ONE = {'type': 'explain', 'question': EssayRetryTest.QUESTION, 'items': EssayRetryTest.CLEAN}
+    TWO = {'type': 'compare', 'question': '시그모이드와 렐루는 기울기에서 어떻게 다르며 그 이유는 무엇인가?',
+           'items': [{'text': '렐루는 양수에서 기울기가 일정', 'refs': [4]}, {'text': '시그모이드는 입력이 클수록 기울기가 0에 가까움', 'refs': [5]}]}
+    THREE = {'type': 'compare', 'question': '드롭아웃은 의존을 어떻게 줄이며 가중치 감쇠와 어떻게 다른가?',
+             'items': [{'text': '무작위로 뉴런을 꺼서 의존을 줄임', 'refs': [6]}, {'text': '가중치 크기에 벌점을 줌', 'refs': [7]}]}
+
+    def output(self, *essays):
+        return json.dumps({'essays': list(essays)}, ensure_ascii=False)
+
+    def test_too_few_essays_get_one_more_try_and_the_fuller_answer_is_used(self):
+        fake = Fake(self.output(self.ONE), self.output(self.ONE, self.TWO, self.THREE))
+        result, reason, tried = server_app.run_model(fake, self.SENTENCES, 'concept', '딥러닝')
+        self.assertEqual((reason, tried, len(fake.calls), len(result['essays'])), ('', 2, 2, 3))
+        self.assertIn(generator.ESSAY_FEW_NOTE, fake.calls[1][-1]['content'])
+
+    def test_enough_essays_are_asked_only_once(self):
+        fake = Fake(self.output(self.ONE, self.TWO, self.THREE))
+        self.assertEqual(server_app.run_model(fake, self.SENTENCES, 'concept', '딥러닝')[2], 1)
+
+    def test_the_first_answer_is_kept_when_the_retry_has_fewer_essays(self):
+        fake = Fake(self.output(self.ONE, self.TWO), self.output(self.ONE))
+        result, _, tried = server_app.run_model(fake, self.SENTENCES, 'concept', '딥러닝')
+        self.assertEqual((tried, len(result['essays'])), (2, 2))
+
+    def test_short_material_is_not_pushed_for_more_essays(self):
+        short = verify.split_sentences('\n'.join(self.TEXT[:4]))
+        fake = Fake(self.output(self.ONE))
+        self.assertEqual(server_app.run_model(fake, short, 'concept', '딥러닝')[2], 1)
+
+
 class ProviderBroken:
     name = 'broken'
 
@@ -490,10 +596,23 @@ class JudgeTest(unittest.TestCase):
         return verify.check_judges(S, list(items), 6)
 
     def test_true_statement_passes_the_same_check_as_notes(self):
-        out, why = self.run_one(judge('세종은 1446년에 훈민정음을 반포하였다.', True, 1))
+        out, why = self.run_one(judge('훈민정음은 1446년에 반포되었다.', True, 1))
         self.assertEqual((len(out), out[0]['truth'], out[0]['sentence']), (1, True, S[0]))
         out, why = self.run_one(judge('세종은 1443년에 훈민정음을 반포하였다.', True, 1))       # 틀린 말을 맞다고 함
         self.assertEqual((out, why), ([], ['원문에 없는 숫자']))
+
+    def test_a_true_statement_that_repeats_the_source_is_dropped(self):
+        # 원문을 그대로 옮긴 맞는 진술은 읽기만 해도 맞히므로 문제가 되지 못한다
+        out, why = self.run_one(judge('세종은 1446년에 훈민정음을 반포하였다.', True, 1))
+        self.assertEqual((out, why), ([], ['원문을 그대로 옮긴 맞는 진술']))
+
+    def test_true_statements_never_outnumber_false_ones_by_more_than_one(self):
+        trues = [judge('강우량을 재려고 측우기를 만들었다.', True, 2), judge('훈민정음은 1446년에 반포되었다.', True, 1)]
+        out, why = verify.check_judges(S, trues, 6)
+        self.assertEqual([j['truth'] for j in out], [True])                # 전부 O면 찍기만 해도 만점이다
+        self.assertIn('맞는 진술이 너무 많아 균형을 맞춤', why)
+        out, why = verify.check_judges(S, trues + [judge('세종은 최윤덕과 김종서를 보내 3군과 6진을 개척하였다.', False, 3)], 6)
+        self.assertEqual(sorted(j['truth'] for j in out), [False, True, True])
 
     def test_false_statement_is_kept_only_when_a_distortion_is_detected(self):
         out, _ = self.run_one(judge('세종은 1443년에 훈민정음을 반포하였다.', False, 1))        # 숫자를 바꿈
