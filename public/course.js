@@ -272,30 +272,48 @@
     function roundName(item) { return item.mock ? '전체 복습' : (item.index + 1) + '차 복습'; }
 
     /*
-     한 과목의 일정. 제출한 코어 기술 문서의 규칙을 그대로 따른다.
-      - 단원 복습(작은 복습): 시작부터 목표일까지의 7%, 20%, 43% 지점. 마지막 복습까지 빈 기간이 10일을 넘으면 70% 지점에 한 번 더. (offsets)
-      - 마지막 복습은 목표일 전날이고, 그날은 과목 전체를 모의고사처럼 푼다 (전체 복습).
-      - 전체 복습은 중간에도 넣는다: 10일 이상이면 한 번, 20일 이상이면 두 번. 가장 크게 빈 구간(5일 이상)의 가운데에 놓아서
-        작은 복습과 하루 이틀 안에 붙지 않게 한다.
-      - 시작일(과목에 첫 단원을 넣은 날)부터 목표일까지가 5일 미만이면 전체 복습 없이 단원 복습만 한다(마지막 복습도 단원 복습).
+     한 과목의 일정: 단원 복습(작은 복습)과 과목 전체 복습(큰 복습)이 번갈아 이어진다.
+      작게 작게 → 전체 → 작게 → 전체 (마지막은 목표일 전날의 전체 복습)
+      - 시작일(과목에 첫 단원을 넣은 날)부터 목표일까지가 5일 미만이면 전체 복습 없이 단원 복습만 한다.
+      - 전체 복습: 기간의 절반쯤에 한 번 (20일 이상이면 50%와 78%에서 두 번), 마지막은 목표일 전날이다.
+      - 단원 복습: 전체 복습 사이사이에 놓는다. 처음 구간은 간격이 점점 벌어지게 (최대 3번),
+        그다음 구간은 4일에 한 번 꼴로 (최대 2번), 마지막 전체 복습 바로 앞 구간은 5일 넘게 비었을 때만 한 번.
       - 날짜는 시작일과 목표일로만 정해서, 단원을 더 넣어도 바뀌지 않는다.
     */
+    function bigDays(D) {
+        if (D < 5) return [];
+        var days = [];
+        (D >= 20 ? [0.5, 0.78] : [0.5]).forEach(function (f) {
+            var d = Math.round(D * f);
+            if (d >= 3 && d <= D - 3 && days.indexOf(d) < 0) days.push(d);
+        });
+        days.push(D - 1);
+        return days.sort(function (a, b) { return a - b; });
+    }
+    var FIRST_SPOTS = { 1: [0.35], 2: [0.2, 0.6], 3: [0.14, 0.43, 0.72] };
+    function smallDays(D, bigs) {
+        var anchors = [0].concat(bigs), out = [];
+        for (var i = 0; i < bigs.length; i++) {
+            var a = anchors[i], b = anchors[i + 1], L = b - a, last = i === bigs.length - 1;
+            var n = i === 0 ? Math.max(1, Math.min(3, Math.round(L / 2.5))) : Math.min(last ? 1 : 2, Math.round(L / 4));
+            if (i && last && L < 5) n = 0;
+            n = Math.min(n, L - 1);
+            if (n < 1) continue;
+            for (var k = 1; k <= n; k++) {
+                var f = i === 0 ? FIRST_SPOTS[n][k - 1] : k / (n + 1);
+                var d = Math.max(a + 1, Math.min(b - 1, a + Math.round(f * L)));
+                if (out.indexOf(d) < 0) out.push(d);
+            }
+        }
+        return out.sort(function (a, b) { return a - b; });
+    }
     function layout(start, exam) {
         var D = daysBetween(start, exam);
-        var all = offsets(D);
-        if (D < 5) return { big: [], small: all.map(function (d) { return addDays(start, d); }) };
-        var small = all.filter(function (d) { return d < D - 1; });
-        var big = [D - 1];
-        var want = D >= 20 ? 2 : (D >= 10 ? 1 : 0);
-        var anchors = [0].concat(small, [D - 1]), gaps = [];
-        for (var i = 0; i + 1 < anchors.length; i++) gaps.push({ at: anchors[i], len: anchors[i + 1] - anchors[i] });
-        gaps.filter(function (g) { return g.len >= 5; })
-            .sort(function (x, y) { return y.len - x.len || x.at - y.at; })
-            .slice(0, want)
-            .forEach(function (g) { big.push(g.at + Math.round(g.len / 2)); });
+        var bigs = bigDays(D);
+        if (!bigs.length) return { big: [], small: offsets(D).map(function (d) { return addDays(start, d); }) };
         return {
-            big: big.sort(function (x, y) { return x - y; }).map(function (d) { return addDays(start, d); }),
-            small: small.map(function (d) { return addDays(start, d); })
+            big: bigs.map(function (d) { return addDays(start, d); }),
+            small: smallDays(D, bigs).map(function (d) { return addDays(start, d); })
         };
     }
     function mockDates(start, exam) { return layout(start, exam).big; }

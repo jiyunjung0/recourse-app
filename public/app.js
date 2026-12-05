@@ -223,7 +223,7 @@
     }
     // 예전에 만든 단원도 한 번 같은 규칙으로 맞춘다
     function trimLegacyFinals() {
-        var KEY = 'recourse_layout_v2';
+        var KEY = 'recourse_layout_v3';
         try { if (localStorage.getItem(KEY)) return; } catch (err) { return; }
         var all = ReadAd.listEntries();
         var by = {};
@@ -395,6 +395,75 @@
         var d = Course.daysBetween(today, date);
         return d < 0 ? '밀림' : (d === 0 ? '오늘' : (d === 1 ? '내일' : d + '일 뒤'));
     }
+    // 세로 코스 길: 단원 복습은 작은 원, 과목 전체 복습은 큰 원, 맨 끝은 목표일. 캐릭터는 다음에 할 복습 위에 서 있다
+    function coursePath(upcoming, finished, examDate, name) {
+        var steps = [];
+        if (finished) steps.push({ kind: 'done', title: '완료 ' + finished + '번' });
+        upcoming.slice(0, 4).forEach(function (ev) { steps.push({ kind: ev.big ? 'big' : 'small', ev: ev }); });
+        if (upcoming.length > 4) steps.push({ kind: 'more', title: '이후 복습 ' + (upcoming.length - 4) + '번' });
+        steps.push({ kind: 'goal' });
+
+        var W = 300, CX = 150, SWAY = 52, STEP = 62, TOP = 62;
+        var H = TOP + (steps.length - 1) * STEP + 38;
+        var pos = steps.map(function (st, i) {
+            var sway = steps.length === 1 ? 0 : [0, 1, 0, -1][i % 4];
+            if (st.kind === 'goal') sway = 0;
+            return { x: CX + sway * SWAY, y: TOP + i * STEP };
+        });
+        var nowAt = steps.findIndex(function (st) { return st.kind === 'small' || st.kind === 'big'; });
+        var svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': name + ' 복습 길: ' + steps.map(function (st) {
+            return st.kind === 'goal' ? '목표일 ' + md(examDate) : (st.title || (md(st.ev.date) + (st.ev.big ? ' 전체 복습' : ' 단원 복습')));
+        }).join(', ') });
+        svg.setAttribute('class', 'path-svg');
+
+        var d = pos.map(function (p, i) { return (i ? 'L' : 'M') + p.x + ' ' + p.y; }).join(' ');
+        svg.appendChild(svgEl('path', { d: d, fill: 'none', stroke: 'var(--track)', 'stroke-width': 7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+        if (finished && nowAt > 0) {
+            svg.appendChild(svgEl('path', { d: 'M' + pos[0].x + ' ' + pos[0].y + ' L' + pos[nowAt].x + ' ' + pos[nowAt].y, fill: 'none', stroke: 'var(--mid)', 'stroke-width': 7, 'stroke-linecap': 'round' }));
+        }
+
+        steps.forEach(function (st, i) {
+            var p = pos[i], x = p.x, y = p.y;
+            var right = x <= CX;
+            var tx = right ? x + 34 : x - 34, anchor = right ? 'start' : 'end';
+            function text(dy, t, size, weight, color) {
+                return svgEl('text', { x: tx, y: y + dy, 'text-anchor': anchor, 'font-size': size, 'font-weight': weight, fill: color }, t);
+            }
+            if (st.kind === 'done') {
+                svg.appendChild(svgEl('circle', { cx: x, cy: y, r: 15, fill: 'var(--mid)' }));
+                svg.appendChild(svgEl('path', { d: 'M' + (x - 6) + ' ' + y + ' l4.5 4.6 l8 -9', fill: 'none', stroke: '#ffffff', 'stroke-width': 3, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+                svg.appendChild(text(5, st.title, 13, 700, 'var(--sub)'));
+            } else if (st.kind === 'more') {
+                [-8, 0, 8].forEach(function (dx) { svg.appendChild(svgEl('circle', { cx: x + dx, cy: y, r: 2.6, fill: 'var(--pin)' })); });
+                svg.appendChild(text(5, st.title, 12.5, 600, 'var(--sub)'));
+            } else if (st.kind === 'goal') {
+                svg.appendChild(svgEl('circle', { cx: x, cy: y, r: 25, fill: 'var(--ink)' }));
+                svg.appendChild(svgEl('path', { d: 'M' + x + ' ' + (y - 11) + ' l3.4 7 l7.6 1.1 l-5.5 5.4 l1.3 7.6 L' + x + ' ' + (y + 7.5) + ' l-6.8 3.6 l1.3 -7.6 l-5.5 -5.4 l7.6 -1.1 z', fill: '#ffffff' }));
+                svg.appendChild(text(-2, mdw(examDate), 14, 800, 'var(--ink)'));
+                svg.appendChild(text(15, '목표일 · ' + whenText(examDate), 12, 600, 'var(--sub)'));
+            } else {
+                var ev = st.ev, big = st.kind === 'big', missed = ev.state === 'missed', now = i === nowAt;
+                var r = big ? 24 : 16;
+                if (now) svg.appendChild(svgEl('circle', { cx: x, cy: y, r: r + 6, fill: 'none', stroke: 'var(--mid)', 'stroke-width': 2, opacity: 0.4 }));
+                var c = svgEl('circle', { cx: x, cy: y, r: r, 'stroke-width': big ? 4 : 3,
+                    fill: now ? 'var(--mid)' : (missed ? 'var(--warn-soft)' : '#ffffff'),
+                    stroke: missed ? 'var(--warn)' : (now || big ? 'var(--mid)' : 'var(--pin)') });
+                if (missed) c.setAttribute('stroke-dasharray', '4 3');
+                svg.appendChild(c);
+                if (big) svg.appendChild(svgEl('text', { x: x, y: y + 5, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 800, fill: now ? '#ffffff' : 'var(--ink)' }, '전체'));
+                svg.appendChild(text(-2, mdw(ev.date), 14, 800, missed ? 'var(--warn-ink)' : 'var(--ink)'));
+                svg.appendChild(text(15, (big ? '전체 복습' : '단원 복습') + ' · ' + whenText(ev.date), 12, 600, missed ? 'var(--warn-ink)' : 'var(--sub)'));
+            }
+        });
+
+        if (nowAt >= 0) {
+            var np = pos[nowAt], big = steps[nowAt].kind === 'big';
+            var pet = svgEl('image', { x: np.x - 17, y: np.y - (big ? 24 : 16) - 44, width: 34, height: 34 });
+            pet.setAttribute('href', 'icons/' + Mascot.get(window.RECOURSE_CHARACTER) + '.svg');
+            svg.appendChild(pet);
+        }
+        return svg;
+    }
     function subjectMap(group, examDate, name, withList) {
         // 캐릭터는 복습을 끝낼 때마다 앞으로 간다 (날짜가 아니라 끝낸 복습의 비율)
         var total = 0, finished = 0;
@@ -441,37 +510,10 @@
         box.appendChild(goal);
 
         if (withList && upcoming.length) {
-            var ol = el('ol', 'tl-next');
-            upcoming.slice(0, 3).forEach(function (ev, i) {
-                var li = el('li', (ev.state === 'missed' ? 'late ' : '') + (i === 0 ? 'first' : ''));
-                var mark = el('span', 'tl-mark');
-                if (ev.big) mark.appendChild(el('b', 'tl-big', '전체'));
-                else mark.appendChild(el('i', 'tl-dot'));
-                li.appendChild(mark);
-                var main = el('span', 'tl-main');
-                main.appendChild(el('strong', '', mdw(ev.date)));
-                main.appendChild(el('em', '', ev.big ? '과목 전체 복습 · ' + Course.MOCK_LIMIT + '문제' : '단원 복습'));
-                li.appendChild(main);
-                li.appendChild(el('span', 'tl-when', whenText(ev.date)));
-                ol.appendChild(li);
-            });
-            if (upcoming.length > 3) {
-                var more = el('li', 'more');
-                more.appendChild(el('span', 'tl-mark')).appendChild(el('i', 'tl-dot small'));
-                more.appendChild(el('span', 'tl-main')).appendChild(el('em', '', '이후 복습 ' + (upcoming.length - 3) + '번'));
-                ol.appendChild(more);
-            }
-            var goalLi = el('li', 'goal');
-            var flag = el('span', 'tl-mark');
-            flag.appendChild(el('b', 'tl-flag', '목표'));
-            goalLi.appendChild(flag);
-            var gm = el('span', 'tl-main');
-            gm.appendChild(el('strong', '', mdw(examDate)));
-            gm.appendChild(el('em', '', '목표일'));
-            goalLi.appendChild(gm);
-            goalLi.appendChild(el('span', 'tl-when', whenText(examDate)));
-            ol.appendChild(goalLi);
-            box.appendChild(ol);
+            goal.removeChild(track);
+            goal.classList.add('with-path');
+            top.style.marginBottom = '4px';
+            box.appendChild(coursePath(upcoming, finished, examDate, name));
         }
         return box;
     }
