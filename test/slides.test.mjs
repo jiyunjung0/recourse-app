@@ -188,3 +188,7 @@ test('규격만 늘어놓은 값은 뜻이 아니라서 "용어: 값" 문제가 
     const text = page(1, 'DeepSeek', '• Transformers with Mixture-of-Experts – 37B active param. (total: 671B)', '• Context: 128K tokens', '• Pre-trained on a large multilingual corpus of text and code', '• Kernel: a small function that runs on the accelerator and processes many elements at once');
     assert.deepEqual(S.allCards(text).filter((c) => c.kind === 'term').map((c) => c.answer), ['Kernel']);
 });
+test('뒤를 줄인 예시 나열("URL, document, line-level, …")은 뜻이 아니라서 문제가 되지 못한다', () => {
+    const text = page(1, 'Data pipeline', '• De-duplication: URL, document, line-level, …', '• PII removal: URL, name, phone, email address', '• Filtering: remove pages whose quality score is below a threshold chosen by the team', '• Tokenizer: converts raw text into a sequence of integer identifiers for the model');
+    assert.deepEqual(S.allCards(text).filter((c) => c.kind === 'term').map((c) => c.answer), ['Filtering', 'Tokenizer']);
+});

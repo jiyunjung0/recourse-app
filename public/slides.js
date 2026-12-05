@@ -130,6 +130,10 @@
         var letters = (compact.match(/[A-Za-z가-힣]/g) || []).length;
         var words = meaning.match(/[A-Za-z]{3,}|[가-힣]{2,}/g) || [];
         if (meaning.length < 20 || words.length < 3 || letters / compact.length < 0.7) return false;
+        // 뒤를 "…"로 줄인 예시 나열이거나, 짧은 낱말을 쉼표로 늘어놓기만 한 것은 뜻이 아니다 ("URL, document, line-level, …")
+        if (/…|\.\.\./.test(meaning)) return false;
+        var chunks = meaning.split(/\s*,\s*/);
+        if (chunks.length >= 3 && chunks.every(function (c) { return c.split(/\s+/).length <= 2; })) return false;
         return !/(?:[,;:]|\b(?:but|and|or|the|of|to|with|as|than|that|which))\s*$/i.test(meaning.trim());
     }
 
