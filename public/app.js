@@ -306,13 +306,14 @@
     var ESSAY_NAME = { explain: '설명하기', compare: '비교하기', argument: '논증 정리하기', process: '순서 말하기' };
     function isEssay(q) { return q.kind === 'essay'; }
     function isJudge(q) { return q.kind === 'judge'; }
+    function isCalc(q) { return q.kind === 'calc'; }
 
     // 빈칸만 있으면 "빈칸 N문제", 다른 유형이 섞이면 "문제 N개(O/X j, 서술형 k)"
     var CARD_NAME = { term: '뜻을 보고 용어 떠올리기', concept: '설명을 보고 개념 떠올리기', list: '제목 아래 항목 떠올리기' };
     function questionLabel(quiz) {
-        var essays = quiz.filter(isEssay).length, judges = quiz.filter(isJudge).length;
+        var essays = quiz.filter(isEssay).length, judges = quiz.filter(isJudge).length, calcs = quiz.filter(isCalc).length;
         if (!quiz.some(function (q) { return q.kind; })) return '빈칸 ' + quiz.length + '문제';
-        var parts = [judges ? 'O/X ' + judges : '', essays ? '서술형 ' + essays : ''].filter(Boolean);
+        var parts = [judges ? 'O/X ' + judges : '', calcs ? '계산 ' + calcs : '', essays ? '서술형 ' + essays : ''].filter(Boolean);
         return '문제 ' + quiz.length + '개' + (parts.length ? '(' + parts.join(', ') + ')' : '');
     }
     function readingLabel(it) {
@@ -1145,7 +1146,7 @@
     // 문장마다 빈칸 문제로 나오는 낱말
     function keywordsOf(quiz) {
         var map = Object.create(null);
-        quiz.forEach(function (q) { if (!isEssay(q) && !isJudge(q)) (map[q.sentence] = map[q.sentence] || []).push(q.answer); });
+        quiz.forEach(function (q) { if (!isEssay(q) && !isJudge(q) && !isCalc(q)) (map[q.sentence] = map[q.sentence] || []).push(q.answer); });
         return map;
     }
 
@@ -1285,7 +1286,7 @@
         var covered = {};
         S.headlines.forEach(function (h) { covered[h.full] = true; });
         S.notes.forEach(function (b) { b.points.forEach(function (p) { p.sources.forEach(function (s) { covered[s] = true; }); }); });
-        var extra = Course.reviewList(S.headlines, S.questions.filter(function (q) { return !isEssay(q) && !covered[q.sentence]; }));
+        var extra = Course.reviewList(S.headlines, S.questions.filter(function (q) { return !isEssay(q) && !isCalc(q) && !covered[q.sentence]; }));
         if (extra.length) {
             body.appendChild(el('h2', 'read-sub', '문제에 함께 나오는 문장'));
             body.appendChild(readingList(extra));
@@ -1539,6 +1540,92 @@
         questionExtras(body);
     }
 
+    /*
+     계산 문제: 수식을 보고 문제의 값을 넣어 계산해 숫자를 쓴다. 서버가 코드로 계산해 둔 값(q.value)과 비교하고, 오차 1% 안이면 맞은 것으로 본다.
+     풀이로는 수식과 계산식을 함께 보여 준다. 계산식은 코드가 계산해 확인했지만, 수식에 값을 맞게 넣었는지는 코드가 알 수 없어 사용자가 수식과 비교해 볼 수 있게 한다.
+    */
+    function parseNumber(text) {
+        var t = String(text).replace(/\s/g, '').replace(/[\u2212\u2013]/g, '-');
+        // \uc27c\ud45c\ub294 \ucc9c \ub2e8\uc704 \uad6c\ubd84(1,234)\uc77c \ub54c\ub9cc \ubc1b\ub294\ub2e4. "0,5"\ucc98\ub7fc \uc27c\ud45c\ub97c \uc18c\uc218\uc810\uc73c\ub85c \uc4f4 \uae00\uc740 \uac12\uc744 \uc798\ubabb \uc77d\uc744 \uc218 \uc788\uc5b4 \ubc1b\uc9c0 \uc54a\ub294\ub2e4
+        if (t.indexOf(',') >= 0) {
+            if (!/^[-+]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(t)) return null;
+            t = t.replace(/,/g, '');
+        }
+        if (!/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(t)) return null;
+        var v = Number(t);
+        return isFinite(v) ? v : null;
+    }
+    function showExpr(expr) {
+        return String(expr).replace(/\*\*/g, '^').replace(/\*/g, ' \u00d7 ').replace(/\//g, ' \u00f7 ').replace(/\bsqrt\b/g, '\u221a').replace(/\bpi\b/g, '\u03c0');
+    }
+    function calcBox(q, onDone) {
+        var card = el('div', 'p-card c-card');
+        card.appendChild(el('p', 'e-type', '계산 문제'));
+        var formula = el('div', 'c-formula');
+        formula.appendChild(el('span', 'c-formula-h', '수식'));
+        formula.appendChild(el('code', 'c-formula-t', q.formula));
+        card.appendChild(formula);
+        card.appendChild(el('p', 'p-q', q.text));
+        var row = el('div', 'c-row');
+        var input = el('input', 'c-input');
+        input.type = 'text';
+        input.setAttribute('inputmode', 'decimal');
+        input.setAttribute('autocomplete', 'off');
+        input.setAttribute('aria-label', '답');
+        input.placeholder = '숫자로 답하기';
+        row.appendChild(input);
+        if (q.unit) row.appendChild(el('span', 'c-unit', q.unit));
+        card.appendChild(row);
+        var hint = el('p', 'c-hint', '숫자로 적어 주세요. 예: 12 또는 0.25');
+        hint.hidden = true;
+        hint.setAttribute('role', 'alert');
+        card.appendChild(hint);
+        var result = el('div', 'j-result');
+        result.hidden = true;
+        var unit = q.unit ? ' ' + q.unit : '';
+        function finish(right, given) {
+            input.disabled = true;
+            check.disabled = true;
+            giveUp.disabled = true;
+            hint.hidden = true;
+            result.appendChild(el('p', 'j-verdict ' + (right ? 'ok' : 'no'),
+                (right ? '맞혔습니다. ' : (given === null ? '정답을 확인합니다. ' : '틀렸습니다. ')) + '정답은 ' + q.answer + unit + '입니다.'));
+            var work = el('div', 'c-work');
+            work.appendChild(el('p', 'j-diff-h', '풀이'));
+            var line1 = el('p', 'diff-row');
+            line1.appendChild(el('span', 'diff-label', '수식'));
+            line1.appendChild(el('code', '', q.formula));
+            var line2 = el('p', 'diff-row');
+            line2.appendChild(el('span', 'diff-label', '계산'));
+            line2.appendChild(el('code', '', showExpr(q.expr) + ' = ' + q.answer + unit));
+            work.appendChild(line1);
+            work.appendChild(line2);
+            work.appendChild(el('p', 'note c-note', '계산식의 값은 직접 계산해 확인했습니다. 수식에 값을 맞게 넣었는지는 위 수식과 견주어 보세요. 오차 1% 안의 답은 맞은 것으로 봅니다.'));
+            result.appendChild(work);
+            result.hidden = false;
+            onDone(right);
+        }
+        var check = button('btn', '확인', function () {
+            var v = parseNumber(input.value);
+            if (v === null) { hint.hidden = false; input.focus(); return; }
+            finish(Math.abs(v - q.value) <= Math.max(Math.abs(q.value) * 0.01, 1e-9), v);
+        });
+        var giveUp = button('text-btn', '모르겠습니다', function () { finish(false, null); });
+        input.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); check.click(); } });
+        var actions = el('div', 'c-actions');
+        actions.appendChild(check);
+        actions.appendChild(giveUp);
+        card.appendChild(actions);
+        card.appendChild(result);
+        return card;
+    }
+
+    function screenCalc(q, body) {
+        var right = false;
+        body.appendChild(calcBox(q, function (ok) { right = ok; foot(button('btn block', '다음', function () { answerQuestion(right); })); }));
+        questionExtras(body);
+    }
+
     // 다시 풀기는 그만둘 수 있고, 첫 회차의 첫 문제에서는 원하면 먼저 훑어볼 수 있다
     function questionExtras(body) {
         if (S.retry) body.appendChild(button('text-btn', '여기서 마치기', screenResult));
@@ -1588,6 +1675,7 @@
         body.appendChild(el('p', 'p-count', S.retry ? '남은 문제 ' + (S.queue.length - S.index) + '개' : (S.index + 1) + ' / ' + S.queue.length));
         if (isEssay(q)) return screenEssay(q, body);
         if (isJudge(q)) return screenJudge(q, body);
+        if (isCalc(q)) return screenCalc(q, body);
         var card = el('div', 'p-card');
         if (CARD_NAME[q.kind]) card.appendChild(el('p', 'e-type', CARD_NAME[q.kind] + (q.page ? ' · ' + q.page + '쪽' : '')));
         card.appendChild(questionNode(q.text));
@@ -2218,7 +2306,7 @@
     */
     function freezeEnglishQuiz(entry) {
         var g = entry.generated;
-        if (g && ((g.quiz && g.quiz.length) || (g.essays && g.essays.length) || (g.judges && g.judges.length))) return;
+        if (g && ((g.quiz && g.quiz.length) || (g.essays && g.essays.length) || (g.judges && g.judges.length) || (g.maths && g.maths.length))) return;
         if (!Slides.isEnglish(entry.material) || Slides.isSlides(entry.material)) return;
         var quiz = Slides.englishQuiz(Headlines.sentences(entry.material), Slides.MAX_CARDS);
         if (!quiz.length) return;
@@ -2235,7 +2323,8 @@
         var notes = d.notes || [], essays = d.essays || [];
         var judges = d.judges || [];
         entry.generated = { headlines: d.headlines, quiz: d.quiz, notes: notes, essays: essays, judges: judges };
-        var rejected = [].concat(d.rejected.headlines || [], d.rejected.quiz || [], d.rejected.notes || [], d.rejected.essays || [], d.rejected.judges || []);
+        if (d.maths && d.maths.length) entry.generated.maths = d.maths;
+        var rejected = [].concat(d.rejected.headlines || [], d.rejected.quiz || [], d.rejected.notes || [], d.rejected.essays || [], d.rejected.judges || [], d.rejected.maths || []);
         entry.rejected = rejected.length;
         entry.rejectedWhy = countReasons(rejected);
         var filled = d.topped_up || { headlines: 0, quiz: 0 };
@@ -2393,7 +2482,7 @@
         var peek = el('ul', 'peek');
         // 빈칸 2개와, 있으면 서술형 1개를 미리 보여 준다
         var essays = it.quiz.filter(isEssay);
-        it.quiz.filter(function (q) { return !isEssay(q) && !isJudge(q); }).slice(0, essays.length ? 2 : 3).concat(essays.slice(0, 1)).forEach(function (q) {
+        it.quiz.filter(function (q) { return !isEssay(q) && !isJudge(q) && !isCalc(q); }).slice(0, essays.length ? 2 : 3).concat(essays.slice(0, 1)).forEach(function (q) {
             var li = el('li');
             li.appendChild(isEssay(q) ? el('p', 'p-q', '[' + (ESSAY_NAME[q.type] || ESSAY_NAME.explain) + '] ' + q.text) : questionNode(q.text));
             peek.appendChild(li);
@@ -2631,7 +2720,7 @@
         var q = P.queue[P.idx];
         $('pBar').style.width = (P.idx / P.total * 100) + '%';
         $('pCount').textContent = (P.idx + 1) + ' / ' + P.total + (P.round > 1 ? ' · 다시 풀기' : '');
-        var essay = isEssay(q), judged = isJudge(q);
+        var essay = isEssay(q), judged = isJudge(q) || isCalc(q);
         $('pCard').hidden = essay || judged;
         $('pEssay').innerHTML = '';
         $('pReveal').textContent = essay ? '채점 기준 보기' : '정답 보기';
@@ -2641,12 +2730,13 @@
         P.judged = null;
         if (judged) {
             var owner0 = findEntry(q.token);
-            $('pEssay').appendChild(judgeBox(q, owner0 ? owner0.material : '', function (ok) {
+            var picked = function (ok) {
                 P.judged = ok;
                 $('pRight').textContent = '다음';
                 $('pReveal').hidden = true;
                 $('pJudge').hidden = false;
-            }));
+            };
+            $('pEssay').appendChild(isCalc(q) ? calcBox(q, picked) : judgeBox(q, owner0 ? owner0.material : '', picked));
         } else if (essay) {
             var owner = findEntry(q.token);
             P.essay = essayBox(q, owner ? owner.material : '', labelEssay, function () { $('pReveal').hidden = true; $('pJudge').hidden = false; labelEssay(); });

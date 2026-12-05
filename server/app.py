@@ -61,6 +61,7 @@ ESSAY_MIN_COUNT = 3      # 문장이 ESSAY_FEW_SENTENCES개 이상인데 서술�
 ESSAY_FEW_SENTENCES = 8
 ESSAY_MIN_ITEMS = 4      # 채점 항목이 이보다 적으면 비율을 따지지 않는다
 COPY_MIN_POINTS = 4      # 정리 문장이 이보다 적으면 비율을 따지지 않는다
+MATH_MIN_LEFT = 12       # 초. 남은 시간이 이보다 적으면 계산 문제를 따로 묻지 않는다
 TIME_BUDGET = 55         # 초. 이만큼 지났으면 AI를 더 부르지 않고 Kiwi로 만든다 (API를 쓸 때)
 OPEN_PER_MINUTE = 15     # 접근 코드 없이 열 때, 한 사용자가 1분에 보낼 수 있는 요청 수
 PUBLIC = Path(__file__).resolve().parent.parent / 'public'
@@ -217,14 +218,35 @@ def fill_gaps(backend, result, sentences, material_type, subject, deadline=None)
     return merged, added, len(missing)
 
 
+def run_math(backend, sentences, formulas, subject, deadline=None):
+    """
+    자료에 수식이 있으면 계산 문제를 따로 한 번 묻는다. 실패해도 코스 만들기는 계속된다(계산 문제만 빠진다).
+    계산식은 코드가 직접 계산해 적힌 답과 맞는 것만 남긴다 (verify.check_math). (문제 목록, 버린 이유 목록)
+    """
+    if not formulas:
+        return [], []
+    if deadline and time.monotonic() > deadline - MATH_MIN_LEFT:
+        return [], ['시간이 모자라 계산 문제를 만들지 못함']
+    messages = generator.build_math_messages(sentences, formulas, subject, verify.MATH_LIMIT)
+    try:
+        if getattr(backend, 'schema_aware', False):
+            text = backend.complete(messages, schema=providers.MATH_SCHEMA)
+        else:
+            text = backend.complete(messages)
+        return verify.check_maths(formulas, generator.parse_math(text))
+    except Exception as error:      # 원문은 로그에 남기지 않는다
+        log.error('계산 문제 만들기 실패: %s', type(error).__name__)
+        return [], ['계산 문제를 만들지 못함']
+
+
 def as_list(backend):
     if backend is None:
         return []
     return list(backend) if isinstance(backend, (list, tuple)) else [backend]
 
 
-def build_course(backends, sentences, material_type, subject, time_budget=None):
-    """backends를 앞에서부터 쓰고, 하나도 쓸 만한 결과를 주지 못하면 Kiwi로 만든다."""
+def build_course(backends, sentences, material_type, subject, time_budget=None, formulas=()):
+    """backends를 앞에서부터 쓰고, 하나도 쓸 만한 결과를 주지 못하면 Kiwi로 만든다. 자료에 수식(formulas)이 있으면 계산 문제도 만든다."""
     started = time.monotonic()
     deadline = started + time_budget if time_budget else None
     reason, attempts = '', 0
@@ -238,10 +260,12 @@ def build_course(backends, sentences, material_type, subject, time_budget=None):
             result, code_judges = verify.add_code_judges(result, sentences)
             result, added = verify.top_up(result, sentences)
             total, copied = verify.copy_stats(result)
+            maths, rejected_m = run_math(backend, sentences, list(formulas or ()), subject, deadline)
+            result = dict(result, rejected=dict(result['rejected'], maths=rejected_m))
             return {'ok': True, 'mode': 'ai', 'model': backend.name, 'attempts': attempts, 'topped_up': added, 'code_judges': code_judges, 'gap_regions': gap_regions, 'gap_added': gap_added,
-                    'note_points': total, 'note_copied': copied,
+                    'note_points': total, 'note_copied': copied, 'maths': maths,
                     'ms': int((time.monotonic() - started) * 1000), **result}
-    return {'ok': True, 'mode': 'kiwi', 'model': '', 'fallback': reason, 'attempts': attempts,
+    return {'ok': True, 'mode': 'kiwi', 'model': '', 'fallback': reason, 'attempts': attempts, 'maths': [],
             'ms': int((time.monotonic() - started) * 1000), **verify.kiwi_course(sentences)}
 
 
@@ -308,8 +332,8 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
             return False
         return urlsplit(origin).netloc != request.headers.get('host')
 
-    def create(sentences, material_type, subject, use_ai):
-        result = build_course(models if use_ai else [], sentences, material_type, subject, budget)
+    def create(sentences, material_type, subject, use_ai, formulas=()):
+        result = build_course(models if use_ai else [], sentences, material_type, subject, budget, formulas)
         if models and not use_ai:
             result['fallback'] = 'quota'
         return result
@@ -319,11 +343,11 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
         for key in [k for k, j in jobs.items() if j['finished'] and now - j['finished'] > JOB_TTL]:
             del jobs[key]
 
-    def work(job_id, sentences, material_type, subject, use_ai):
+    def work(job_id, sentences, material_type, subject, use_ai, formulas=()):
         with jobs_lock:
             jobs[job_id]['status'] = 'running'
         try:
-            result = create(sentences, material_type, subject, use_ai)
+            result = create(sentences, material_type, subject, use_ai, formulas)
         except Exception as error:
             log.error('생성 작업 실패: %s', type(error).__name__)
             result = {'ok': False, 'error': 'server_error'}
@@ -384,6 +408,7 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
         sentences = verify.split_sentences(material)
         if not sentences:
             return reply(400, {'ok': False, 'error': 'bad_input'})
+        formulas = verify.extract_formulas(material)
 
         client = client_of(request)
         if quota:
@@ -398,7 +423,7 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
             if not running.acquire(blocking=False):
                 return reply(429, {'ok': False, 'error': 'busy'})
             try:
-                result = await run_in_threadpool(create, sentences, material_type, subject, use_ai)
+                result = await run_in_threadpool(create, sentences, material_type, subject, use_ai, formulas)
             except Exception as error:
                 log.error('생성 실패: %s', type(error).__name__)
                 return reply(500, {'ok': False, 'error': 'server_error'})
@@ -413,7 +438,7 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
             job_id = secrets.token_urlsafe(16)      # 추측할 수 없는 번호라 결과 확인에는 코드가 필요 없다
             jobs[job_id] = {'status': 'queued', 'result': None, 'finished': 0, 'order': next(sequence)}
         accepted.add()
-        worker.submit(work, job_id, sentences, material_type, subject, use_ai)
+        worker.submit(work, job_id, sentences, material_type, subject, use_ai, formulas)
         return reply(202, {'ok': True, 'job': job_id})
 
     @app.post('/api/grade')

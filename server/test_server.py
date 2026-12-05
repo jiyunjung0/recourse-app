@@ -1694,6 +1694,108 @@ class DeployTest(unittest.TestCase):
         self.assertIn('리코스', client.get('/').text)
         self.assertEqual(client.get('/app.js').status_code, 404)      # 화면 파일은 Vercel이 내보낸다
 
+class MathProblemTest(unittest.TestCase):
+    """자료의 수식으로 만든 계산 문제: 계산식을 코드가 직접 계산해 맞는 것만 남긴다."""
+    FORMULAS = ['운동 에너지 = 1/2 m v²', 'F = m a', 'H(X) = - Σ p(x) log2 p(x)']
+
+    def item(self, **kw):
+        base = {'formula_no': 2, 'question': '질량이 3 kg인 물체에 가속도 4 m/s²가 생겼다. 물체에 작용한 힘은 몇 N인가?',
+                'expr': '3 * 4', 'answer': 12, 'unit': 'N'}
+        base.update(kw)
+        return base
+
+    def test_formula_lines_are_collected_even_though_sentences_drop_them(self):
+        material = ('운동량은 질량과 속도의 곱이다.\n수식: F = m a (F는 힘, m은 질량, a는 가속도)\n'
+                    'x = 5;\n- E = m c²\n그래서 힘이 커지면 가속도도 커진다.\nhttps://example.com/a=b')
+        got = verify.extract_formulas(material)
+        self.assertEqual(got, ['F = m a (F는 힘, m은 질량, a는 가속도)', 'E = m c²'])
+        self.assertEqual(verify.extract_formulas('수식이 없는 글이다. 문장만 있다.'), [])
+
+    def test_safe_eval_allows_arithmetic_and_few_functions_only(self):
+        self.assertAlmostEqual(verify.safe_eval('3 * 4 + 2 ** 3'), 20)
+        self.assertAlmostEqual(verify.safe_eval('sqrt(16) + ln(e) + log2(8)'), 8)
+        self.assertAlmostEqual(verify.safe_eval('-(1/2) * 2 * 3 ** 2'), -9)
+        for bad in ("__import__('os').getcwd()", 'open("x")', '1/0', '(-8) ** 0.5', '9 ** 99', 'x + 1', 'a.b', '[1][0]',
+                    'sqrt(1, 2)', 'lambda: 1', '1 if 1 else 2', '', 'x' * 300, '10 ** 12'):
+            self.assertIsNone(verify.safe_eval(bad), bad)
+
+    def test_format_number_keeps_four_significant_digits(self):
+        for value, shown in ((12.0, '12'), (0.5, '0.5'), (3.14159265, '3.142'), (123456.0, '123456'), (0.00001234, '0.00001234'), (-2.5, '-2.5')):
+            self.assertEqual(verify.format_number(value), shown)
+
+    def test_good_problem_passes_and_stores_the_computed_value(self):
+        done, reason = verify.check_math(self.FORMULAS, self.item())
+        self.assertIsNone(reason)
+        self.assertEqual((done['answer'], done['value'], done['unit'], done['formula']), ('12', 12.0, 'N', 'F = m a'))
+
+    def test_wrong_answer_or_invented_numbers_are_rejected(self):
+        cases = {
+            '계산식의 결과와 적힌 답이 다름': self.item(answer=13),
+            '계산식에 문제나 수식에 없는 숫자가 있음': self.item(expr='3 * 4 * 7', answer=84),
+            '계산식을 계산할 수 없음': self.item(expr='m * a'),
+            '수식 번호가 목록에 없음': self.item(formula_no=9),
+            '답이 숫자가 아님': self.item(answer='열둘'),
+            '문제에 값이 없음': self.item(question='질량과 가속도가 주어졌을 때 힘을 구하는 방법을 쓰시오.', expr='2 * 2', answer=4),
+            '문제에 답이 드러남': self.item(question='질량이 3 kg이고 가속도가 4 m/s²일 때 12 N이 아닌 힘은 몇 N인가?'),
+        }
+        for why, item in cases.items():
+            done, reason = verify.check_math(self.FORMULAS, item)
+            self.assertIsNone(done, why)
+            self.assertEqual(reason, why)
+
+    def test_numbers_written_in_the_formula_may_be_used(self):
+        item = self.item(formula_no=1, question='질량이 4 kg인 물체가 5 m/s로 움직인다. 운동 에너지는 몇 J인가?', expr='1/2 * 4 * 5 ** 2', answer=50, unit='J')
+        done, reason = verify.check_math(self.FORMULAS, item)
+        self.assertIsNone(reason)
+        self.assertEqual(done['answer'], '50')
+
+    def test_duplicates_and_limit(self):
+        items = [self.item(), self.item(), self.item(question='질량이 5 kg인 물체에 가속도 2 m/s²가 생겼다. 작용한 힘은 몇 N인가?', expr='5 * 2', answer=10)]
+        done, rejected = verify.check_maths(self.FORMULAS, items, limit=1)
+        self.assertEqual(len(done), 1)
+        self.assertEqual(rejected, ['중복 항목'])
+
+    def test_run_math_uses_the_schema_and_keeps_only_verified_problems(self):
+        seen = {}
+
+        class Backend:
+            schema_aware = True
+            name = 'fake'
+
+            def complete(self, messages, schema=None):
+                seen['schema'] = schema
+                seen['user'] = messages[-1]['content']
+                good, bad = self.item_good, dict(self.item_good, answer=99)
+                return json.dumps({'maths': [good, bad]}, ensure_ascii=False)
+
+        Backend.item_good = self.item()
+        got, rejected = server_app.run_math(Backend(), ['운동량은 질량과 속도의 곱이다.'], self.FORMULAS, '물리')
+        self.assertEqual([m['answer'] for m in got], ['12'])
+        self.assertEqual(rejected, ['계산식의 결과와 적힌 답이 다름'])
+        self.assertIs(seen['schema'], providers.MATH_SCHEMA)
+        self.assertIn('1. 운동 에너지 = 1/2 m v²', seen['user'])
+        self.assertIn('운동량은 질량과 속도의 곱이다.', seen['user'])
+
+    def test_run_math_skips_without_formulas_and_survives_model_errors(self):
+        class Broken:
+            name = 'broken'
+
+            def complete(self, messages):
+                raise RuntimeError('x')
+
+        self.assertEqual(server_app.run_math(Broken(), ['문장이다.'], [], '과목'), ([], []))
+        self.assertEqual(server_app.run_math(Broken(), ['문장이다.'], self.FORMULAS, '과목'), ([], ['계산 문제를 만들지 못함']))
+        self.assertEqual(server_app.run_math(Broken(), ['문장이다.'], self.FORMULAS, '과목', deadline=time.monotonic() + 1)[1], ['시간이 모자라 계산 문제를 만들지 못함'])
+
+    def test_parse_math_reads_whole_or_cut_answers(self):
+        whole = '{"maths": [{"formula_no": 1, "question": "q", "expr": "1", "answer": 1, "unit": ""}]}'
+        self.assertEqual(len(generator.parse_math('```json\n' + whole + '\n```')), 1)
+        cut = '{"maths": [{"formula_no": 1, "question": "q", "expr": "1", "answer": 1, "unit": ""}, {"formula_no": 2, "ques'
+        self.assertEqual(len(generator.parse_math(cut)), 1)
+        with self.assertRaises(ValueError):
+            generator.parse_math('아무것도 없다')
+
+
 
 if __name__ == '__main__':
     unittest.main()

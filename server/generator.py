@@ -154,6 +154,47 @@ def build_messages(sentences, material_type, subject):
     return [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}]
 
 
+MATH_SYSTEM = """너는 대학생이 이미 배운 단원을 시험 전에 복습하도록 돕는 편집자다. 자료에서 읽은 수식 목록과 자료의 문장 일부를 받는다.
+수식에 값을 넣어 숫자 하나로 답하는 계산 문제를 <math_limit>개까지 만든다. 목록의 수식만 쓰고, 자료에 없는 공식을 끌어 쓰지 않는다.
+- formula_no: 문제가 쓰는 수식의 번호(1부터). 문제 하나는 수식 하나만 쓴다.
+- question: 값을 모두 담은 한두 문장(200자 이내). 문제만 읽어도 각 값이 무엇인지 알 수 있게 쓴다. 답은 쓰지 않는다. 수식 속 기호의 뜻이 수식 줄이나 문장에 없으면 그 수식은 쓰지 않는다. 원문의 언어로 쓴다.
+- expr: 문제의 값을 수식에 넣은 계산식 하나. 숫자, + - * / ** ( )만 쓰고, 함수는 sqrt ln log10 log2 exp sin cos tan abs, 상수는 pi e만 쓴다(각은 라디안). 문제에 쓴 값(또는 수식에 적힌 상수)만 숫자로 쓴다. 변수 이름을 쓰지 않는다. 예: "0.5 * 2 * 3 ** 2"
+- answer: expr을 계산한 값(숫자). 직접 계산해서 쓴다.
+- unit: 답의 단위. 없으면 빈 글자.
+값을 넣어 계산할 수 없는 수식(항등식, 기호의 뜻이 없는 식, 값이 아니라 모양만 말하는 식)은 쓰지 않는다. 쓸 만한 수식이 없으면 {"maths": []}를 낸다. 개수를 채우려고 억지로 만들지 않는다.
+같은 수식으로 둘을 낼 때는 구하는 값이 달라야 한다(예: 다른 변수를 구한다).
+설명 없이 아래 모양의 JSON만 출력한다.
+{"maths": [{"formula_no": 1, "question": "...", "expr": "...", "answer": 0.0, "unit": ""}]}"""
+
+
+def build_math_messages(sentences, formulas, subject, limit):
+    """수식 목록(번호 붙임)과 맥락이 되는 문장 일부로 계산 문제를 쓰게 한다."""
+    context = '\n'.join(sentences)[:2500]
+    numbered = '\n'.join(f'{i}. {f}' for i, f in enumerate(formulas, 1))
+    user = f'과목: {subject}\n\n<수식>\n{numbered}\n</수식>\n\n<자료 일부>\n{context}\n</자료 일부>'
+    return [{'role': 'system', 'content': MATH_SYSTEM.replace('<math_limit>', str(limit))}, {'role': 'user', 'content': user}]
+
+
+def parse_math(text):
+    """모델 답에서 maths 목록을 꺼낸다. 끊긴 답에서는 끝까지 쓰인 항목만 건진다."""
+    cleaned = re.sub(r'```(?:json)?', '', str(text))
+    decoder = json.JSONDecoder()
+    found = []
+    for match in re.finditer(r'\{', cleaned):
+        try:
+            value, _ = decoder.raw_decode(cleaned[match.start():])
+        except ValueError:
+            continue
+        if isinstance(value, dict):
+            if isinstance(value.get('maths'), list):
+                return value['maths']
+            if 'formula_no' in value and 'expr' in value:
+                found.append(value)
+    if found:
+        return found
+    raise ValueError('모델 출력에서 JSON을 찾지 못함')
+
+
 KEYS = ('notes', 'essays', 'quizzes', 'judges')
 
 

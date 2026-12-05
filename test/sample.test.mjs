@@ -38,3 +38,16 @@ test('모든 문제의 근거 문장이 샘플 원문에 실제로 있다', () =
         assert.ok(q.sentence.includes(q.answer), q.answer);
     }
 });
+
+test('샘플에는 수식과 계산식이 있는 계산 문제가 들어 있고, 계산식의 값이 정답과 같다', () => {
+    const calcs = H.quiz({ generated: S.generated, material: S.material }).filter((q) => q.kind === 'calc');
+    assert.ok(calcs.length >= 2);
+    for (const q of calcs) {
+        assert.ok(S.material.includes(q.formula), q.formula);
+        // 식을 다시 계산해 본다 (식은 숫자와 + - * / 만 쓴다)
+        assert.ok(/^[-+*/ ().\d]+$/.test(q.expr), q.expr);
+        const v = Function('"use strict"; return (' + q.expr + ')')();
+        assert.ok(Math.abs(v - q.value) < 1e-9, q.expr);
+        assert.equal(String(v), q.answer);
+    }
+});

@@ -91,6 +91,14 @@
             .filter(function (j) { return isObject(j) && isText(j.text, 500) && j.text && typeof j.truth === 'boolean' && isText(j.sentence, 5000) && j.sentence; })
             .map(function (j) { return { text: j.text, truth: j.truth, sentence: j.sentence }; });
         if (judges.length) out.judges = judges;
+        // 계산 문제: 수식, 계산식, 값이 모두 있는 것만 옮긴다
+        var maths = (Array.isArray(value.maths) ? value.maths : []).slice(0, 10)
+            .filter(function (m) {
+                return isObject(m) && isText(m.question, 500) && m.question && isText(m.formula, 300) && m.formula && isText(m.expr, 300) && m.expr
+                    && typeof m.value === 'number' && isFinite(m.value) && isText(m.answer, 40) && m.answer;
+            })
+            .map(function (m) { return { question: m.question, formula: m.formula, expr: m.expr, value: m.value, answer: m.answer, unit: isText(m.unit, 20) ? m.unit : '' }; });
+        if (maths.length) out.maths = maths;
         if (notes.length) out.notes = notes;
         if (essays.length) out.essays = essays;
         return out;

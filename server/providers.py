@@ -67,6 +67,13 @@ SCHEMA = _object({
 })
 
 
+# 계산 문제만 따로 쓰게 할 때의 답 모양
+MATH_SCHEMA = _object({
+    'maths': _array_of({'formula_no': {'type': 'integer'}, 'question': _TEXT, 'expr': _TEXT,
+                        'answer': {'type': 'number'}, 'unit': _TEXT}),
+})
+
+
 class ProviderError(Exception):
     """API가 쓸 수 있는 답을 주지 못했다. 이유만 담고 요청 내용은 담지 않는다."""
 
@@ -99,9 +106,11 @@ class ClaudeBackend:
             client = anthropic.Anthropic(timeout=CLAUDE_TIMEOUT, max_retries=0)
         self.name, self.effort, self.client = model, effort, client
 
-    def complete(self, messages):
+    schema_aware = True      # complete()가 schema를 받는다 (계산 문제를 따로 쓰게 할 때)
+
+    def complete(self, messages, schema=None):
         system = '\n\n'.join(m['content'] for m in messages if m['role'] == 'system')
-        output = {'format': {'type': 'json_schema', 'schema': SCHEMA}}
+        output = {'format': {'type': 'json_schema', 'schema': schema or SCHEMA}}
         if self.effort:
             output['effort'] = self.effort
         request = {
@@ -176,11 +185,13 @@ class GeminiBackend:
     def __init__(self, key, model=GEMINI_DEFAULT_MODEL, post=None):
         self.name, self._key, self._post = model, key, post or httpx.post
 
-    def complete(self, messages):
+    schema_aware = True
+
+    def complete(self, messages, schema=None):
         body = {
             'model': self.name, 'messages': messages, 'max_tokens': GEMINI_MAX_TOKENS,
             'reasoning_effort': 'low',
-            'response_format': {'type': 'json_schema', 'json_schema': {'name': 'course', 'schema': SCHEMA, 'strict': True}},
+            'response_format': {'type': 'json_schema', 'json_schema': {'name': 'course', 'schema': schema or SCHEMA, 'strict': True}},
         }
         response = self._send(body)
         if response.status_code == 400:

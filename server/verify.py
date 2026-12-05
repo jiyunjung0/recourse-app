@@ -6,6 +6,7 @@
  - 빈칸 문제 문장은 AI가 쓴 글이 아니라 원문 문장으로 여기서 만든다.
 자세한 규칙과 못 잡는 경우는 meaning.py, 얼마나 잡는지는 evalset.py.
 """
+import ast
 import math
 import re
 
@@ -833,6 +834,152 @@ def add_code_judges(result, sentences):
     if added and excess > 0:
         quiz = quiz[:max(0, len(quiz) - excess)]       # 문제 수 상한을 넘기지 않도록 뒤의 빈칸을 줄인다
     return dict(result, judges=judges, quiz=quiz), added
+
+
+# ---------- 계산 문제: 자료의 수식에 값을 넣어 숫자 하나로 답하는 문제 ----------
+# AI는 문제와 계산식(expr)과 답을 쓰고, 여기서 코드가 계산식을 직접 계산해 답과 맞는지 확인한다.
+# 확인하는 것은 "식의 계산 결과가 적힌 답과 같은가", "식의 숫자가 문제나 수식에 있는 값인가"까지다.
+# 식이 수식을 제대로 적용했는지는 코드가 알 수 없다. 화면에서는 수식과 계산식을 함께 보여 사용자가 확인하게 한다.
+MAX_FORMULAS = 8
+MATH_LIMIT = 4
+MAX_MATH_QUESTION = 200
+_FORMULA_LABEL = re.compile(r'^\s*(?:수식|formula)\s*[:：]\s*', re.I)
+_MATH_FUNCS = {'sqrt': math.sqrt, 'ln': math.log, 'log10': math.log10, 'log2': math.log2, 'exp': math.exp,
+               'sin': math.sin, 'cos': math.cos, 'tan': math.tan, 'abs': abs}
+_MATH_CONSTS = {'pi': math.pi, 'e': math.e}
+_FREE_NUMBERS = {0.0, 1.0, 2.0, 10.0, 100.0}      # 식에 따로 말하지 않아도 쓸 수 있는 수 (제곱, 퍼센트 등)
+
+
+def extract_formulas(material):
+    """
+    자료에서 값을 넣어 계산할 수 있는 수식 줄을 찾는다 (등호가 있는 줄). "수식:"으로 시작하는 줄(그림·수식 읽기로 옮긴 것)은 그대로 인정한다.
+    문장 나누기는 수식 줄을 버리므로 따로 모은다. 최대 MAX_FORMULAS개.
+    """
+    out = []
+    for raw in str(material or '').split('\n'):
+        line = _BULLET.sub('', raw).strip()
+        labeled = bool(_FORMULA_LABEL.match(line))
+        line = _FORMULA_LABEL.sub('', line).strip()
+        if not 4 <= len(line) <= 160 or '=' not in line or line.endswith(';') or is_metadata(line):
+            continue
+        if not re.search(r'[A-Za-z가-힣α-ωΑ-Ω]', line) or not (labeled or looks_like_formula(line)):
+            continue
+        if line not in out:
+            out.append(line)
+    return out[:MAX_FORMULAS]
+
+
+def safe_eval(expr):
+    """
+    숫자와 사칙연산, 거듭제곱, 몇 가지 함수만 허용해 계산한다. 그 밖의 것(이름, 속성, 호출)이 있으면 None.
+    복소수, 너무 큰 거듭제곱, 0으로 나누기도 None.
+    """
+    if not isinstance(expr, str) or not 0 < len(expr) <= 200:
+        return None
+    try:
+        tree = ast.parse(expr.strip(), mode='eval')
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+
+    def ev(node, depth=0):
+        if depth > 40:
+            raise ValueError('깊음')
+        if isinstance(node, ast.Expression):
+            return ev(node.body, depth + 1)
+        if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+            return float(node.value)
+        if isinstance(node, ast.Name) and node.id in _MATH_CONSTS:
+            return _MATH_CONSTS[node.id]
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+            v = ev(node.operand, depth + 1)
+            return v if isinstance(node.op, ast.UAdd) else -v
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow)):
+            a, b = ev(node.left, depth + 1), ev(node.right, depth + 1)
+            if isinstance(node.op, ast.Add):
+                return a + b
+            if isinstance(node.op, ast.Sub):
+                return a - b
+            if isinstance(node.op, ast.Mult):
+                return a * b
+            if isinstance(node.op, ast.Div):
+                return a / b
+            if abs(b) > 12 or abs(a) > 1e6:
+                raise ValueError('거듭제곱이 너무 큼')
+            v = a ** b
+            if isinstance(v, complex):
+                raise ValueError('복소수')
+            return v
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in _MATH_FUNCS \
+                and len(node.args) == 1 and not node.keywords:
+            return float(_MATH_FUNCS[node.func.id](ev(node.args[0], depth + 1)))
+        raise ValueError('허용하지 않는 식')
+
+    try:
+        value = ev(tree)
+    except (ValueError, ZeroDivisionError, OverflowError, TypeError, RecursionError):
+        return None
+    return value if math.isfinite(value) and abs(value) < 1e12 else None
+
+
+def format_number(value):
+    """답을 유효숫자 네 자리로 보여 주는 글 (큰 수는 정수로, 끝의 0은 지운다)"""
+    if value == 0:
+        return '0'
+    digits = max(0, 3 - math.floor(math.log10(abs(value))))
+    if digits > 12:
+        return f'{value:.4g}'
+    text = f'{round(value, digits):.{digits}f}'
+    return text.rstrip('0').rstrip('.') if '.' in text else text
+
+
+def _expr_numbers(expr):
+    return [float(n.value) for n in ast.walk(ast.parse(expr.strip(), mode='eval')) if isinstance(n, ast.Constant)]
+
+
+def check_math(formulas, item):
+    """계산 문제 하나 확인. (정리된 항목 또는 None, 버리는 이유)"""
+    number = item.get('formula_no')
+    if type(number) is not int or not 1 <= number <= len(formulas):
+        return None, '수식 번호가 목록에 없음'
+    formula = formulas[number - 1]
+    question = _clean(item.get('question'))
+    if not 12 <= len(question) <= MAX_MATH_QUESTION:
+        return None, '문제 길이가 알맞지 않음'
+    given = {float(n.replace(',', '')) for n in numbers_in(question + ' ' + formula)}
+    if not any(float(n.replace(',', '')) not in _FREE_NUMBERS for n in numbers_in(question)):
+        return None, '문제에 값이 없음'
+    expr = item.get('expr')
+    value = safe_eval(expr)
+    if value is None:
+        return None, '계산식을 계산할 수 없음'
+    try:
+        stated = float(item.get('answer'))
+    except (TypeError, ValueError):
+        return None, '답이 숫자가 아님'
+    if not math.isfinite(stated) or abs(value - stated) > max(abs(value) * 0.005, 1e-9):
+        return None, '계산식의 결과와 적힌 답이 다름'
+    if any(n not in given and n not in _FREE_NUMBERS for n in _expr_numbers(expr)):
+        return None, '계산식에 문제나 수식에 없는 숫자가 있음'
+    shown = format_number(value)
+    if shown.replace('-', '') in [n.replace(',', '') for n in numbers_in(question)]:
+        return None, '문제에 답이 드러남'
+    unit = _clean(item.get('unit'))[:12]
+    return {'question': question, 'formula': formula, 'expr': re.sub(r'\s+', ' ', expr.strip()),
+            'value': float(f'{value:.6g}'), 'answer': shown, 'unit': unit}, None
+
+
+def check_maths(formulas, value, limit=MATH_LIMIT):
+    passed, rejected, seen = [], [], set()
+    for item in value if isinstance(value, list) else []:
+        done, reason = check_math(formulas, item) if isinstance(item, dict) else (None, '형식이 잘못된 항목')
+        if not done:
+            rejected.append(reason)
+        elif done['question'] in seen:
+            rejected.append('중복 항목')
+        elif len(passed) < limit:
+            seen.add(done['question'])
+            passed.append(done)
+    return passed, rejected
 
 
 def top_up(result, sentences):

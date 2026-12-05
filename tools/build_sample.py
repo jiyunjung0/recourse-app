@@ -34,8 +34,11 @@ SENTENCES = [
     '소비자는 예산이 한정되어 있으므로 각 재화의 가격 한 단위당 한계효용이 같아지도록 소비를 나눈다.',
     '어떤 재화의 가격 한 단위당 한계효용이 다른 재화보다 높으면, 소비자는 그 재화를 더 사고 다른 재화를 덜 산다.',
     '이렇게 소비를 옮기면 더 산 재화의 한계효용이 줄어서, 결국 가격 한 단위당 한계효용이 같아진다.',
+    '수요의 가격탄력성 E는 가격이 1% 변할 때 수요량이 몇 % 변하는지를 나타내며, 수요량 변화율을 가격 변화율로 나눈 값이다.',
 ]
-MATERIAL = '\n'.join(SENTENCES)
+# 수식 줄은 문장 나누기에서 빠지고, 계산 문제를 만들 때 따로 모은다
+FORMULA = 'E = %ΔQ ÷ %ΔP'
+MATERIAL = '\n'.join(SENTENCES) + '\n' + FORMULA
 
 
 def point(label, text, *refs):
@@ -115,9 +118,23 @@ RAW = {
 }
 
 
+# 계산 문제: 계산식은 코드가 직접 계산해 답과 맞는 것만 담긴다
+RAW_MATHS = [
+    {'formula_no': 1, 'question': '가격이 10% 오르자 수요량이 5% 줄었다. 수요의 가격탄력성 E의 값은 얼마인가? (부호도 구하시오)',
+     'expr': '-5 / 10', 'answer': -0.5, 'unit': ''},
+    {'formula_no': 1, 'question': '가격이 20% 내리자 수요량이 30% 늘었다. 수요의 가격탄력성 E의 값은 얼마인가? (부호도 구하시오)',
+     'expr': '30 / -20', 'answer': -1.5, 'unit': ''},
+]
+
+
 def build():
     sentences = verify.split_sentences(MATERIAL)
     assert list(sentences) == SENTENCES, '문장 나누기가 달라졌다'
+    formulas = verify.extract_formulas(MATERIAL)
+    assert formulas == [FORMULA], '수식 줄을 찾지 못했다'
+    maths, rejected_maths = verify.check_maths(formulas, RAW_MATHS)
+    if rejected_maths or len(maths) != len(RAW_MATHS):
+        raise SystemExit('계산 문제가 확인에서 떨어졌다: ' + json.dumps(rejected_maths, ensure_ascii=False))
     result = verify.verify(sentences, RAW)
     rejected = {k: v for k, v in result.pop('rejected').items() if v}
     if rejected or len(result['judges']) != len(RAW['judges']) or len(result['quiz']) != len(RAW['quizzes']):
@@ -127,6 +144,7 @@ def build():
     if len(result['essays']) != len(RAW['essays']) or any('answer' not in e for e in result['essays']):
         raise SystemExit('서술형이나 모범 답안이 확인에서 떨어졌다')
     result['headlines'] = []
+    result['maths'] = maths
     data = {'subject': SUBJECT, 'unit': UNIT, 'material': MATERIAL, 'generated': result}
     return ('/* 샘플 단원. tools/build_sample.py 가 만든다. 직접 고치지 않는다. */\n'
             'window.RecourseSample = ' + json.dumps(data, ensure_ascii=False, indent=1) + ';\n')

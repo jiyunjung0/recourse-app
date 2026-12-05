@@ -219,6 +219,7 @@
     function questionKey(q) {
         if (q.kind === 'essay') return 'essay|' + String(q.text).slice(0, 150);
         if (q.kind === 'judge') return 'judge|' + String(q.text).slice(0, 150);
+        if (q.kind === 'calc') return 'calc|' + String(q.text).slice(0, 150);
         return q.answer + '|' + String(q.sentence).slice(0, 80);
     }
     function quiz(entry) {
@@ -233,13 +234,16 @@
     function allQuiz(entry) {
         var g = entry.generated;
         // 화면에서 token을 덧붙이므로 복사해서 돌려준다
-        if (g && ((g.quiz && g.quiz.length) || (g.essays && g.essays.length) || (g.judges && g.judges.length))) {
+        if (g && ((g.quiz && g.quiz.length) || (g.essays && g.essays.length) || (g.judges && g.judges.length) || (g.maths && g.maths.length))) {
             return (g.quiz || []).map(function (q) {
                 var copy = { text: q.text, answer: q.answer, sentence: q.sentence };
                 if (q.kind) { copy.kind = q.kind; copy.title = q.title; copy.page = q.page; }
                 return copy;
             }).concat((g.judges || []).map(function (j) {
                 return { kind: 'judge', text: j.text, truth: j.truth, answer: j.truth ? 'O' : 'X', sentence: j.sentence };
+            })).concat((g.maths || []).map(function (m) {
+                // 계산 문제: 문장 근거가 없고 수식과 계산식이 근거다
+                return { kind: 'calc', text: m.question, formula: m.formula, expr: m.expr, value: m.value, unit: m.unit || '', answer: m.answer, sentence: '' };
             })).concat((g.essays || []).map(function (e) {
                 return { kind: 'essay', type: e.type, text: e.question, answer: '', sentence: '', items: e.items, model: e.answer || null };
             }));

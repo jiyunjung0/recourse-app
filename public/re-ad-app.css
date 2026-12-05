@@ -344,6 +344,20 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .e-model-t { margin: 0 0 4px; line-height: 1.7; font-size: 0.94rem; color: var(--ink); }
 .sample-note { margin-top: 6px; }
 
+/* 계산 문제 */
+.c-formula { margin: 4px 0 12px; padding: 10px 12px; background: var(--accent-soft); border-radius: 12px; }
+.c-formula-h { display: block; margin-bottom: 4px; font-size: 0.78rem; font-weight: 800; color: var(--accent); }
+.c-formula-t, .diff-row code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans Mono', monospace; font-size: 0.95rem; color: var(--ink); overflow-wrap: anywhere; }
+.c-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.c-input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font-size: 1.05rem; font-weight: 700; }
+.c-input:focus { outline: none; border-color: var(--accent); }
+.c-input:disabled { background: var(--paper); color: var(--sub); }
+.c-unit { font-weight: 700; color: var(--sub); white-space: nowrap; }
+.c-hint { margin: 8px 0 0; font-size: 0.84rem; color: var(--sub); }
+.c-actions { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.c-work { margin-top: 10px; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
+.c-note { margin: 6px 0 0; }
+
 /* 과목(폴더)과 단원(파일) 구별 */
 .ico { flex: none; display: inline-flex; width: 36px; height: 36px; align-items: center; justify-content: center; border-radius: 11px; }
 .ico svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }

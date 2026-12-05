@@ -275,6 +275,7 @@
         // 서술형은 정답 낱말이 없어 질문으로 구분한다
         if (q.kind === 'essay') return 'essay|' + String(q.text).slice(0, 150);
         if (q.kind === 'judge') return 'judge|' + String(q.text).slice(0, 150);
+        if (q.kind === 'calc') return 'calc|' + String(q.text).slice(0, 150);
         return q.answer + '|' + String(q.sentence).slice(0, 80);
     }
 
@@ -366,7 +367,7 @@
     function reviewBlocks(notes, wrongQuestions) {
         var found = {}, loose = [];
         wrongQuestions.forEach(function (q) {
-            if (q.kind === 'essay') return;
+            if (q.kind === 'essay' || q.kind === 'calc') return;
             for (var b = 0; b < notes.length; b++) {
                 var points = notes[b].points;
                 for (var p = 0; p < points.length; p++) {
