@@ -399,7 +399,7 @@
         var start = group.reduce(function (min, i) { var c = i.e.created || today; return c < min ? c : min; }, today);
         var D = Math.max(2, Course.daysBetween(start, examDate));
         var offset = Math.max(0, Math.min(D, Course.daysBetween(start, today)));
-        var W = 340, H = 46, padL = 10, padR = 14, y = 30;
+        var W = 340, H = 66, padL = 12, padR = 14, y = 50;
         function x(d) { return padL + d / D * (W - padL - padR); }
 
         var events = {};
@@ -418,13 +418,13 @@
 
         var svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': name + ' 복습 진행: 시작 ' + md(start) + ', 목표일 ' + md(examDate) + ', 앞으로 복습 ' + upcoming.length + '번' });
         svg.setAttribute('class', 'course-svg');
-        svg.appendChild(svgEl('rect', { x: padL, y: y - 4, width: W - padL - padR, height: 8, rx: 4, fill: 'var(--track)' }));
-        if (offset > 0) svg.appendChild(svgEl('rect', { x: padL, y: y - 4, width: Math.max(8, x(offset) - padL), height: 8, rx: 4, fill: 'var(--mid)' }));
+        svg.appendChild(svgEl('rect', { x: padL, y: y - 5, width: W - padL - padR, height: 10, rx: 5, fill: 'var(--track)' }));
+        if (offset > 0) svg.appendChild(svgEl('rect', { x: padL, y: y - 5, width: Math.max(10, x(offset) - padL), height: 10, rx: 5, fill: 'var(--mid)' }));
         // 목표일 깃발
         var fx = x(D);
-        svg.appendChild(svgEl('line', { x1: fx, x2: fx, y1: y - 18, y2: y + 4, stroke: 'var(--ink)', 'stroke-width': 1.8, 'stroke-linecap': 'round' }));
-        svg.appendChild(svgEl('path', { d: 'M' + fx + ' ' + (y - 18) + ' h-11 l3.4 4.5 l-3.4 4.5 h11 z', fill: 'var(--ink)' }));
-        if (window.Runner) svg.appendChild(Runner.make(Math.min(x(offset), fx - 30), y - 12, 1.05));
+        svg.appendChild(svgEl('line', { x1: fx, x2: fx, y1: y - 24, y2: y + 5, stroke: 'var(--ink)', 'stroke-width': 1.8, 'stroke-linecap': 'round' }));
+        svg.appendChild(svgEl('path', { d: 'M' + fx + ' ' + (y - 24) + ' h-12 l3.6 5 l-3.6 5 h12 z', fill: 'var(--ink)' }));
+        if (window.Runner) svg.appendChild(Runner.make(Math.max(24, Math.min(x(offset), fx - 34)), y - 18, 1.05));
 
         var box = el('div', 'course-map');
         box.appendChild(svg);
@@ -435,8 +435,8 @@
 
         if (withList && upcoming.length) {
             var ol = el('ol', 'tl-next');
-            upcoming.slice(0, 3).forEach(function (ev) {
-                var li = el('li', ev.state === 'missed' ? 'late' : '');
+            upcoming.slice(0, 3).forEach(function (ev, i) {
+                var li = el('li', (ev.state === 'missed' ? 'late ' : '') + (i === 0 ? 'first' : ''));
                 var mark = el('span', 'tl-mark');
                 if (ev.big) mark.appendChild(el('b', 'tl-big', '전체'));
                 else mark.appendChild(el('i', 'tl-dot'));
@@ -448,8 +448,23 @@
                 li.appendChild(el('span', 'tl-when', whenText(ev.date)));
                 ol.appendChild(li);
             });
+            if (upcoming.length > 3) {
+                var more = el('li', 'more');
+                more.appendChild(el('span', 'tl-mark')).appendChild(el('i', 'tl-dot small'));
+                more.appendChild(el('span', 'tl-main')).appendChild(el('em', '', '이후 복습 ' + (upcoming.length - 3) + '번'));
+                ol.appendChild(more);
+            }
+            var goal = el('li', 'goal');
+            var flag = el('span', 'tl-mark');
+            flag.appendChild(el('b', 'tl-flag', '목표'));
+            goal.appendChild(flag);
+            var gm = el('span', 'tl-main');
+            gm.appendChild(el('strong', '', mdw(examDate)));
+            gm.appendChild(el('em', '', '목표일'));
+            goal.appendChild(gm);
+            goal.appendChild(el('span', 'tl-when', whenText(examDate)));
+            ol.appendChild(goal);
             box.appendChild(ol);
-            if (upcoming.length > 3) box.appendChild(el('p', 'tl-more', '이후 ' + (upcoming.length - 3) + '번 더 있습니다 (일정 탭에서 전체 보기)'));
         }
         return box;
     }
