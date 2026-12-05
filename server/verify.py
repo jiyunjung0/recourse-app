@@ -17,7 +17,7 @@ SIZES = [(4000, 8, 20), (8000, 10, 20), (10 ** 9, 12, 20)]     # 자료 하나 =
 MAX_HEADLINE_LENGTH = 70
 MAX_ANSWER_LENGTH = 30
 MIN_HEADLINES = 3       # AI 결과가 이보다 적게 남으면 Kiwi 결과로 채운다 (자료가 짧으면 그 길이까지)
-MIN_QUIZ = 15           # 단원 하나는 서술형을 합쳐 15문제 이상으로 복습한다. 문장이 모자라면 문장 수까지만
+MIN_QUIZ = 0            # AI가 낸 문제가 적어도 규칙 방식 빈칸으로 채우지 않는다 (맥락 없는 빈칸은 복습이 되지 않는다)
 QUIZ_PER_SENTENCE = 2   # 한 문장에서 낼 빈칸 수. 한 문장만 여러 번 묻지 않게
 # 복습 정리와 서술형의 최대 개수: (이 길이까지, 정리 묶음, 서술형)
 REVIEW_SIZES = [(600, 3, 3), (4000, 5, 6), (10 ** 9, 8, 8)]
@@ -987,7 +987,7 @@ def check_maths(formulas, value, limit=MATH_LIMIT):
 def top_up(result, sentences):
     """
     원문 확인 뒤 남은 것이 너무 적으면, AI가 다루지 않은 문장을 Kiwi 결과로 채운다.
-    정리가 모자라면 원문 문장 읽을거리(headlines)를, 문제(서술형 포함)가 모자라면 빈칸을 채운다.
+    정리가 모자라면 원문 문장 읽을거리(headlines)를 채운다. 문제는 채우지 않는다(MIN_QUIZ가 0이면).
     채운 항목은 by='kiwi' 로 표시한다. (result, 채운 수)를 돌려준다.
     """
     extra = kiwi_course(sentences)

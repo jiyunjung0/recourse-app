@@ -171,12 +171,21 @@ body[data-view="today"] .app-main, body[data-view="materials"] .app-main { paddi
 .cc-tag { flex: none; font-size: 0.68rem; font-weight: 700; color: var(--sub); background: var(--soft); border-radius: 999px; padding: 2px 8px; }
 .cc-dday { flex: none; font-size: 0.78rem; font-weight: 800; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 3px 10px; }
 .course-svg { display: block; width: 100%; height: auto; margin: 10px 0 4px; }
-.course-map .course-svg { margin: 6px 0 2px; }
-.map-legend { display: flex; gap: 14px; margin: 0 0 4px; font-size: 0.74rem; color: var(--sub); }
-.map-legend span { display: inline-flex; align-items: center; gap: 5px; }
-.map-legend i { display: inline-block; width: 5px; border-radius: 3px; }
-.map-legend .lg-small i { height: 11px; background: var(--mid); }
-.map-legend .lg-big i { height: 15px; background: var(--ink); }
+.course-map .course-svg { margin: 8px 0 0; }
+.map-ends { display: flex; justify-content: space-between; margin: 0 4px 4px; font-size: 0.74rem; color: var(--sub); }
+.tl-next { list-style: none; margin: 8px 0 0; padding: 0; }
+.tl-next li { display: flex; align-items: center; gap: 12px; padding: 11px 2px; border-top: 1px solid var(--track); }
+.tl-mark { width: 38px; display: flex; justify-content: center; flex: none; }
+.tl-dot { display: block; width: 10px; height: 10px; border-radius: 50%; background: var(--mid); }
+.tl-big { font-size: 0.7rem; font-weight: 800; color: #fff; background: var(--ink); padding: 3px 9px; border-radius: 999px; }
+.tl-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tl-main strong { font-size: 0.95rem; }
+.tl-main em { font-style: normal; font-size: 0.78rem; color: var(--sub); }
+.tl-when { font-size: 0.8rem; font-weight: 700; color: var(--sub); }
+.tl-next li:first-child .tl-when { color: var(--ink); }
+.tl-next .late .tl-dot { background: var(--warn); }
+.tl-next .late .tl-when { color: var(--warn-ink); }
+.tl-more { margin: 2px 2px 0; font-size: 0.76rem; color: var(--sub); }
 .cc-task { border-top: 1px solid var(--line); padding-top: 12px; }
 .cc-task strong { display: block; font-size: 1.08rem; font-weight: 800; }
 .cc-task p { color: var(--sub); font-size: 0.86rem; margin-top: 3px; }
@@ -609,3 +618,24 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 	.cal-day { min-height: 64px; }
 	.screen-bar { margin-left: calc(var(--side) * -1); margin-right: calc(var(--side) * -1); }
 }
+
+/* 알림(종) */
+.app-bell { position: relative; display: flex; align-items: center; justify-content: center; width: 36px; height: 36px; background: none; border: 0; border-radius: 50%; color: var(--sub); }
+.app-bell svg { width: 22px; height: 22px; }
+.app-bell:active { background: var(--soft); }
+.bell-dot { position: absolute; top: 6px; right: 7px; width: 9px; height: 9px; border-radius: 50%; background: #e5484d; border: 2px solid var(--bg, #fafafa); }
+.bell-dot[hidden] { display: none; }
+.note-panel { position: fixed; z-index: 30; top: 58px; right: max(12px, calc((100% - 590px) / 2 + 4px)); width: min(360px, calc(100% - 24px)); max-height: 70vh; overflow: auto; background: var(--card); border-radius: 20px; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.16); padding: 16px 16px 8px; }
+.note-panel[hidden] { display: none; }
+.note-panel h2 { margin: 0 0 6px; font-size: 1rem; }
+.note-empty { margin: 8px 0 12px; font-size: 0.86rem; color: var(--sub); line-height: 1.5; }
+.note-list { list-style: none; margin: 0; padding: 0; }
+.note-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--track); padding: 12px 2px; color: var(--ink); font: inherit; }
+.note-row.off { opacity: 0.55; cursor: default; }
+.note-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: transparent; }
+.note-row.fresh .note-dot { background: #e5484d; }
+.note-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.note-main strong { font-size: 0.9rem; font-weight: 600; }
+.note-row.fresh .note-main strong { font-weight: 800; }
+.note-main em { font-style: normal; font-size: 0.76rem; color: var(--sub); }
+.note-go { font-size: 0.8rem; font-weight: 800; }

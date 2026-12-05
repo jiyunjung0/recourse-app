@@ -241,9 +241,8 @@ class TopUpTest(unittest.TestCase):
     def test_thin_ai_result_is_filled_with_kiwi_and_marked(self):
         result = verify.verify(S, {'headlines': [], 'quizzes': [{'sentence_no': 1, 'answer': '훈민정음'}]})
         filled, added = verify.top_up(result, S)
-        self.assertEqual(added, {'headlines': 3, 'quiz': 2})
-        self.assertEqual([q.get('by') for q in filled['quiz']], [None, 'kiwi', 'kiwi'])
-        self.assertEqual(len({q['sentence'] for q in filled['quiz']}), 3)
+        self.assertEqual(added, {'headlines': 3, 'quiz': 0})
+        self.assertEqual([q.get('by') for q in filled['quiz']], [None])
         self.assertEqual([h['id'] for h in filled['headlines']], [0, 1, 2])
 
 
@@ -306,7 +305,8 @@ class ReviewPackTest(unittest.TestCase):
         self.assertEqual(result['essays'][0]['type'], 'explain')
         few = verify.verify(sentences, {'essays': essays, 'quizzes': quizzes[:2]})
         filled, added = verify.top_up(few, sentences)
-        self.assertEqual(len(filled['essays']) + len(filled['quiz']), verify.MIN_QUIZ)
+        # 문제가 적어도 규칙 방식 빈칸으로 채우지 않는다
+        self.assertEqual((len(filled['essays']), len(filled['quiz']), added['quiz']), (3, 2, 0))
 
     def test_enough_notes_need_no_extra_reading(self):
         notes = [{'title': '업적', 'points': [point(s, i + 1) for i, s in enumerate(S)]}]
@@ -1322,7 +1322,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual((data['mode'], data['attempts']), ('ai', 1))
         self.assertEqual(len(data['rejected']['quiz']), 1)
         # 정리 문장이 3개보다 적어 원문 문장 읽을거리를 함께 채운다
-        self.assertEqual(data['topped_up'], {'headlines': 3, 'quiz': 2})
+        self.assertEqual(data['topped_up'], {'headlines': 3, 'quiz': 0})
         self.assertEqual(data['notes'][0]['points'][0]['sources'], [S[0]])
 
     def test_second_attempt_can_succeed(self):

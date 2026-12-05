@@ -126,3 +126,9 @@ test('글꼴이 없어 깨진 글자(�)는 지우고 줄 앞의 □는 글머�
     assert.ok(text.startsWith('□ 첫 항목'), text);
     assert.ok(!text.includes('\uFFFD'), text);
 });
+
+test('한글 문서 PDF의 숫자가 제어 문자로 읽혀도 숫자로 되돌린다', () => {
+    const [text] = P.pagesToText([[body(700, '전제 () 의식적 사건은 결과를 갖는다. () 모든 결과는 원인이 있다.', 300)]]);
+    assert.ok(text.includes('(1) 의식적') && text.includes('(2) 모든'));
+    assert.ok(!/[ --]/.test(text));
+});
