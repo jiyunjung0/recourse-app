@@ -173,6 +173,60 @@
     function dropSubjectRecord(id) {
         try { localStorage.setItem(SUBJECT_KEY, JSON.stringify(subjectRecords().filter(function (r) { return r.id !== id; }))); } catch (e) { /* 무시 */ }
     }
+    /*
+     과목 전체 복습(모의고사). 단원 복습(작은 복습)이 이어지는 사이사이에, 과목에 넣은 모든 단원에서 20문제를 한 번에 푼다.
+     날짜는 과목에 첫 단원을 넣은 날과 목표일로 정해지고(Course.mockDates), 끝낸 기록만 기기에 적어 둔다.
+     과목 전체 복습이 있으면 단원의 마지막 회차(목표일 직전)는 전체 복습이 대신한다.
+    */
+    var MOCK_KEY = 'recourse_mocks';
+    function loadMocks() {
+        try { return JSON.parse(localStorage.getItem(MOCK_KEY) || '{}') || {}; } catch (err) { return {}; }
+    }
+    function saveMocks(all) {
+        try { localStorage.setItem(MOCK_KEY, JSON.stringify(all)); } catch (err) { /* 저장이 막혀 있으면 이번 기록은 남지 않는다 */ }
+    }
+    function groupStart(members) {
+        return members.reduce(function (min, e) { var c = e.created || today; return c < min ? c : min; }, today);
+    }
+    // members: 그 과목의 저장 항목들. 돌려주는 값: { items: [전체 복습 회차], current: 지금 할 회차 또는 null }
+    function mocksOf(group, members) {
+        var none = { items: [], current: null };
+        if (!members.length || members[0].sample || Course.daysBetween(today, members[0].exam_date) < 0) return none;
+        var done = loadMocks()[group] || {};
+        var current = null;
+        var items = Course.mockDates(groupStart(members), members[0].exam_date).map(function (d, i) {
+            var r = done[d];
+            var m = { id: 'm' + (i + 1), mock: true, date: d, index: i, doneOn: r ? r.doneOn : null, result: r || null,
+                state: r ? 'done' : (d < today ? 'missed' : (d === today ? 'today' : 'upcoming')) };
+            if (d <= today) current = r ? null : m;
+            return m;
+        });
+        return { items: items, current: current };
+    }
+    // 단원의 마지막 회차가 목표일 직전이고 과목 전체 복습이 있으면 그 회차를 뺀다
+    function trimFinal(plan, exam, start) {
+        if (plan.length < 2 || !Course.mockDates(start, exam).length) return plan;
+        var last = plan[plan.length - 1];
+        return !last.doneOn && last.date >= Course.addDays(exam, -4) ? plan.slice(0, -1) : plan;
+    }
+    // 예전에 만든 단원도 한 번 같은 규칙으로 맞춘다
+    function trimLegacyFinals() {
+        var KEY = 'recourse_mocks_v1';
+        try { if (localStorage.getItem(KEY)) return; } catch (err) { return; }
+        var all = ReadAd.listEntries();
+        var by = {};
+        all.forEach(function (e) { (by[groupKey(e)] = by[groupKey(e)] || []).push(e); });
+        Object.keys(by).forEach(function (g) {
+            var start = groupStart(by[g]);
+            by[g].forEach(function (e) {
+                if (e.sample || !e.plan) return;
+                var plan = trimFinal(e.plan, e.exam_date, start);
+                if (plan !== e.plan) { e.plan = plan; save(e); }
+            });
+        });
+        try { localStorage.setItem(KEY, '1'); } catch (err) { /* 무시 */ }
+    }
+
     // 과목 하나: 단원들과 과목명·목표일. 단원이 없어도 적어 둔 과목은 찾는다
     function subjectInfo(id) {
         var members = loadEntries().filter(function (x) { return groupKey(x) === id; });
@@ -300,7 +354,7 @@
             if (now) svg.appendChild(svgEl('circle', { cx: xs[i], cy: y, r: 13, fill: 'none', stroke: 'var(--mid)', 'stroke-width': 1.4, opacity: 0.35 }));
             svg.appendChild(circle);
             if (done) svg.appendChild(svgEl('path', { d: 'M' + (xs[i] - 4) + ' ' + y + ' l3 3.2 l5.4 -6', fill: 'none', stroke: '#ffffff', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
-            svg.appendChild(label(xs[i], 28, r.final ? '최종' : (i + 1) + '차', now ? 'var(--accent)' : (missed ? 'var(--warn-ink)' : 'var(--ink)'), 11.5, 700));
+            svg.appendChild(label(xs[i], 28, (i + 1) + '차', now ? 'var(--accent)' : (missed ? 'var(--warn-ink)' : 'var(--ink)'), 11.5, 700));
             svg.appendChild(label(xs[i], 43, r.date === today ? '오늘' : (missed ? '놓침' : md(r.date)), r.date === today ? 'var(--accent)' : (missed ? 'var(--warn-ink)' : 'var(--sub)'), 10.5, r.date === today ? 800 : 500));
         });
 
@@ -341,13 +395,17 @@
         var dates = Object.keys(by).sort().map(function (k) { return by[k]; });
         var xs = spread(dates.map(function (d) { return x(Math.max(0, Math.min(D, Course.daysBetween(start, d.date)))); }), 13, x(0), x(D) - 14);
         var tx = x(offset);
+        // 큰 원 = 과목 전체 복습(모의고사), 작은 원 = 단원 복습
+        var mocks = mocksOf(groupKey(group[0].e), group.map(function (i) { return i.e; })).items;
+        var mx = mocks.map(function (m) { return x(Math.max(0, Math.min(D, Course.daysBetween(start, m.date)))); });
+        function nearMock(px, gap) { return mx.some(function (v) { return Math.abs(v - px) < gap; }); }
         var next = dates.filter(function (d) { return d.done < d.total && d.date >= today; })[0];
         var nextAt = next ? xs[dates.indexOf(next)] : -1;
         function label(px, text, color, weight) {
             return svgEl('text', { x: px, y: y + 30, 'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': weight, fill: color }, text);
         }
 
-        var svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': name + ' 복습 일정: ' + dates.map(function (d) { return md(d.date) + (d.done === d.total ? ' 완료' : (d.missed ? ' 놓침' : '')); }).join(', ') + ', 목표일 ' + md(examDate) });
+        var svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': name + ' 복습 일정: 단원 복습 ' + dates.map(function (d) { return md(d.date) + (d.done === d.total ? ' 완료' : (d.missed ? ' 놓침' : '')); }).join(', ') + (mocks.length ? ', 전체 복습 ' + mocks.map(function (m) { return md(m.date) + (m.state === 'done' ? ' 완료' : (m.state === 'missed' ? ' 놓침' : '')); }).join(', ') : '') + ', 목표일 ' + md(examDate) });
         svg.setAttribute('class', 'course-svg');
         svg.appendChild(svgEl('line', { x1: x(0), x2: x(D), y1: y, y2: y, stroke: 'var(--track)', 'stroke-width': 5, 'stroke-linecap': 'round' }));
         svg.appendChild(svgEl('line', { x1: x(0), x2: tx, y1: y, y2: y, stroke: 'var(--mid)', 'stroke-width': 5, 'stroke-linecap': 'round' }));
@@ -362,9 +420,22 @@
             if (missed) c.setAttribute('stroke-dasharray', '2.6 2');
             svg.appendChild(c);
         });
-        if (next && Math.abs(nextAt - tx) > 30) svg.appendChild(label(nextAt, '다음 ' + md(next.date), 'var(--accent)', 800));
+        mocks.forEach(function (m, i) {
+            var done = m.state === 'done', missed = m.state === 'missed', now = m.state === 'today';
+            if (now) svg.appendChild(svgEl('circle', { cx: mx[i], cy: y, r: 14, fill: 'none', stroke: 'var(--mid)', 'stroke-width': 1.4, opacity: 0.35 }));
+            var big = svgEl('circle', {
+                cx: mx[i], cy: y, r: 9, 'stroke-width': 2.4,
+                fill: done || now ? 'var(--mid)' : (missed ? 'var(--warn-soft)' : '#ffffff'),
+                stroke: missed ? 'var(--warn)' : 'var(--ink)'
+            });
+            if (missed) big.setAttribute('stroke-dasharray', '3.4 2.6');
+            svg.appendChild(big);
+            if (done) svg.appendChild(svgEl('path', { d: 'M' + (mx[i] - 4) + ' ' + y + ' l3 3.2 l5.4 -6', fill: 'none', stroke: '#ffffff', 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+            svg.appendChild(label(mx[i], '전체 ' + md(m.date), now ? 'var(--accent)' : (missed ? 'var(--warn-ink)' : 'var(--ink)'), 800));
+        });
+        if (next && Math.abs(nextAt - tx) > 30 && !nearMock(nextAt, 34)) svg.appendChild(label(nextAt, '다음 ' + md(next.date), 'var(--accent)', 800));
         svg.appendChild(svgEl('line', { x1: tx, x2: tx, y1: y - 9, y2: y + 9, stroke: 'var(--ink)', 'stroke-width': 2, 'stroke-linecap': 'round' }));
-        svg.appendChild(label(tx, '오늘', 'var(--ink)', 800));
+        if (!nearMock(tx, 30)) svg.appendChild(label(tx, '오늘', 'var(--ink)', 800));
 
         var fx = x(D);
         svg.appendChild(svgEl('line', { x1: fx, x2: fx, y1: y - 20, y2: y + 4, stroke: 'var(--ink)', 'stroke-width': 1.8, 'stroke-linecap': 'round' }));
@@ -384,6 +455,11 @@
                 if (!by[r.date]) { by[r.date] = []; order.push(r.date); }
                 by[r.date].push({ unit: i.e.unit || '', round: Course.roundName(r), state: r.state });
             });
+        });
+        var mocks = mocksOf(groupKey(group[0].e), group.map(function (i) { return i.e; })).items;
+        mocks.forEach(function (m) {
+            if (!by[m.date]) { by[m.date] = []; order.push(m.date); }
+            by[m.date].push({ mock: true, unit: '', round: '전체 복습', state: m.state });
         });
         order.sort().forEach(function (date) {
             var vs = by[date];
@@ -410,7 +486,7 @@
         late.forEach(function (x) { skip[x.token] = true; });
         var load = pendingLoad(skip);
         late.forEach(function (x) {
-            x.plan = Course.replan(x.plan, x.exam_date, today, load);
+            x.plan = trimFinal(Course.replan(x.plan, x.exam_date, today, load), x.exam_date, groupStart(membersOf(x)));
             Course.addLoad(load, x.plan, today);
             x.reruns = (x.reruns || 0) + 1;
             save(x);
@@ -488,7 +564,7 @@
         card.appendChild(head);
 
         // 과목의 복습 일정은 하나다. 단원이 여럿이면 과목 전체의 날짜를 한 지도에 모아 보여 준다
-        var shared = inDetail && group && group.length > 1;
+        var shared = group && group.length > 0;
         if (st.kind !== 'finished') card.appendChild(shared ? subjectMap(group, e.exam_date, e.subject) : courseMap(it));
         if (inDetail && e.unit) card.appendChild(el('p', 'cc-unit', '지금 보는 단원 · ' + unitLabel(e)));
 
@@ -567,6 +643,16 @@
             });
             var exams = at(it.e.exam_date).exams;
             if (!exams.some(function (x) { return x.group === groupKey(it.e); })) exams.push({ token: it.e.token, group: groupKey(it.e), subject: it.e.subject });
+        });
+        // 과목 전체 복습(모의고사)
+        byGroup(items).forEach(function (list) {
+            var g = groupKey(list[0].e), m = mocksOf(g, list.map(function (i) { return i.e; }));
+            m.items.forEach(function (r) {
+                var one = { token: 'mock:' + g, group: g, course: list[0].e.subject, subject: list[0].e.subject + ' 전체 복습', unit: '', round: '전체 복습', name: '전체 복습', count: Course.MOCK_LIMIT, mock: true };
+                if (r.doneOn) { at(r.doneOn).done.push(one); return; }
+                if (r.date < today) at(r.date).missed.push(one);
+                if (r.date > today || (m.current && m.current.id === r.id)) at(m.current && m.current.id === r.id ? today : r.date).reviews.push(one);
+            });
         });
         return days;
     }
@@ -699,7 +785,8 @@
         var sorted = active.slice().sort(function (a, b) {
             return ORDER[a.st.kind] - ORDER[b.st.kind] || a.e.exam_date.localeCompare(b.e.exam_date);
         });
-        var due = items.filter(function (i) { return i.st.kind === 'due'; }).length;
+        var mockDue = mocksDueList(items);
+        var due = items.filter(function (i) { return i.st.kind === 'due'; }).length + mockDue.length;
         var doneToday = items.filter(function (i) { return i.st.items.some(function (r) { return r.doneOn === today; }) && i.st.kind !== 'due'; }).length;
 
         $('todayDot').hidden = !due;
@@ -708,7 +795,7 @@
         $('sampleBar').hidden = !items.some(function (i) { return i.e.sample; });
         $('todayTitle').textContent = !items.length ? '오늘의 복습'
             : (!active.length ? '진행 중인 코스가 없습니다' : (!due ? '오늘 할 복습이 없습니다'
-                : (due === 1 ? '오늘 할 복습이 1개 있습니다' : '오늘 복습 ' + due + '개 · ' + totalSize(sorted.filter(function (i) { return i.st.kind === 'due'; })) + '문제')));
+                : (due === 1 ? '오늘 할 복습이 1개 있습니다' : '오늘 복습 ' + due + '개 · ' + (totalSize(sorted.filter(function (i) { return i.st.kind === 'due'; })) + mockDue.length * Course.MOCK_LIMIT) + '문제')));
         renderWeek(active);
 
         // 오늘 할 코스가 둘 이상일 때만 진행률을 보여 준다
@@ -731,7 +818,8 @@
         later.forEach(function (it) { $('dueList').appendChild(startRow(it)); });
         var feed = $('feed');
         feed.innerHTML = '';
-        main.forEach(function (it) { feed.appendChild(courseCard(it)); });
+        mockDue.forEach(function (m) { feed.appendChild(mockCard(m)); });
+        main.forEach(function (it) { feed.appendChild(courseCard(it, false, items.filter(function (i) { return groupKey(i.e) === groupKey(it.e); }))); });
         if (items.length && !active.length) {
             var again = el('div', 'card');
             again.appendChild(el('p', 'card-text', '다음 시험이 생기면 새 과목을 만듭니다. 지난 과목에서 목표일을 새로 정하면 같은 자료를 다시 쓸 수 있습니다.'));
@@ -877,8 +965,9 @@
 
     // 같은 과목에서 그날 복습할 범위: "단원 1 묶음 1–3, 단원 2 · 2차 복습"
     function scopeText(values) {
-        var order = [], by = {}, rounds = [];
+        var order = [], by = {}, rounds = [], hasMock = false;
         values.forEach(function (v) {
+            if (v.mock) { hasMock = true; return; }
             var raw = v.unit || '단원 1';
             var p = partIn(raw);
             var key = p ? p.base : raw;
@@ -892,7 +981,7 @@
             var all = one.parts.filter(function (x, i, a) { return a.indexOf(x) === i; });
             return all.length === one.n ? key + ' 전체' : key + ' 묶음 ' + rangeText(all);
         });
-        return scopes.join(', ');
+        return (hasMock ? ['전체 복습 (모의고사)'] : []).concat(scopes).join(', ');
     }
 
     // 고른 날의 복습. 과목마다 한 줄, 누르면 그 과목(단원이 여럿이면 과목 화면)으로 간다
@@ -1043,7 +1132,7 @@
                     if (mine && mine.base === thisPart.base && mine.n === thisPart.n) entry.unit = (newName + ' ' + mine.i + '/' + mine.n).slice(0, 40);
                 } else if (newName && entry.token === e.token) entry.unit = newName;
                 if (changed) {
-                    entry.plan = Course.reschedule(entry.plan, exam, today, load);
+                    entry.plan = trimFinal(Course.reschedule(entry.plan, exam, today, load), exam, groupStart(membersOf(entry)));
                     Course.addLoad(load, entry.plan, today);
                     entry.exam_date = exam;
                     entry.reruns = (entry.reruns || 0) + 1;
@@ -1113,7 +1202,7 @@
         if (!e.sample && it.st.kind !== 'due' && it.st.examIn >= Course.MIN_DENSE_DAYS) manage.appendChild(button('row action', '어려워서 재복습 (일정 촘촘하게)', function () {
             var skip = {};
             skip[e.token] = true;
-            e.plan = Course.intensify(e.plan, e.exam_date, today, pendingLoad(skip));
+            e.plan = trimFinal(Course.intensify(e.plan, e.exam_date, today, pendingLoad(skip)), e.exam_date, groupStart(membersOf(e)));
             save(e);
             ReadAd.track('reschedule', e.token, 'harder');
             courseMessage = '복습 날짜를 더 촘촘하게 다시 잡았습니다. 남은 복습 ' + e.plan.filter(function (r) { return !r.doneOn; }).length + '번입니다.';
@@ -1231,7 +1320,7 @@
             sub.members.forEach(function (entry) {
                 entry.subject = subject;
                 if (changed) {
-                    entry.plan = Course.reschedule(entry.plan, exam, today, load);
+                    entry.plan = trimFinal(Course.reschedule(entry.plan, exam, today, load), exam, groupStart(membersOf(entry)));
                     Course.addLoad(load, entry.plan, today);
                     entry.exam_date = exam;
                     entry.reruns = (entry.reruns || 0) + 1;
@@ -1289,7 +1378,9 @@
         head.appendChild(task);
         body.appendChild(head);
 
-        if (due.length) body.appendChild(button('btn block', due.length > 1 ? '오늘 복습 시작 (첫 단원부터)' : '오늘 복습 시작', function () { startSession(due[0].e.token); }));
+        var mockNow = mocksOf(sub.id, units.map(function (i) { return i.e; })).current;
+        if (mockNow) body.appendChild(button('btn block', (mockNow.state === 'missed' ? '밀린 ' : '오늘 ') + '전체 복습 시작 (' + Course.MOCK_LIMIT + '문제)', function () { startMock(sub.id); }));
+        if (due.length) body.appendChild(button(mockNow ? 'btn ghost block' : 'btn block', due.length > 1 ? '오늘 단원 복습 시작 (첫 단원부터)' : '오늘 복습 시작', function () { startSession(due[0].e.token); }));
         // 단원 추가는 화면 아래 바에 둔다 (스크롤해도 늘 보인다)
         var addBar = $('subjectAddBar');
         addBar.hidden = !canAdd;
@@ -1338,6 +1429,75 @@
         buildPracticeSetup();
         hasCourse = items.length > 0 || emptySubjects().length > 0;
         drawFab();
+    }
+
+    // ---------- 과목 전체 복습 ----------
+    // 오늘(또는 밀린) 전체 복습이 있는 과목들
+    function mocksDueList(items) {
+        return byGroup(items.filter(function (i) { return !i.e.sample; })).map(function (list) {
+            var g = groupKey(list[0].e), m = mocksOf(g, list.map(function (i) { return i.e; }));
+            return m.current ? { group: g, list: list, mock: m.current } : null;
+        }).filter(Boolean);
+    }
+
+    function mockCard(m) {
+        var e = m.list[0].e;
+        var card = el('article', 'course-card due');
+        card.style.setProperty('--mid', subjectColor(m.group));
+        card.style.setProperty('--bar-from', subjectColor(m.group));
+        var head = el('div', 'cc-head');
+        var name = el('div', 'cc-name');
+        name.appendChild(el('h2', '', e.subject));
+        head.appendChild(name);
+        head.appendChild(el('span', 'cc-dday', ddayText(Course.daysBetween(today, e.exam_date))));
+        card.appendChild(head);
+        card.appendChild(subjectMap(m.list, e.exam_date, e.subject));
+        var task = el('div', 'cc-task');
+        task.appendChild(el('strong', '', (m.mock.state === 'missed' ? '밀린 ' : '오늘 ') + '전체 복습'));
+        task.appendChild(el('p', '', '이 과목의 모든 단원에서 ' + Course.MOCK_LIMIT + '문제를 모의고사처럼 풉니다. 틀린 문제는 다시 보고 다시 풉니다.'));
+        card.appendChild(task);
+        card.appendChild(button('btn block', '전체 복습 시작', function () { startMock(m.group); }));
+        return card;
+    }
+
+    // 단원마다 문제를 한 줄씩 번갈아 섞는다 (한 단원에서만 나오지 않게)
+    function interleave(lists) {
+        var out = [], i = 0, more = true;
+        while (more) {
+            more = false;
+            lists.forEach(function (list) { if (i < list.length) { out.push(list[i]); more = true; } });
+            i++;
+        }
+        return out;
+    }
+
+    function startMock(group) {
+        var members = loadEntries().filter(function (e) { return groupKey(e) === group; });
+        var m = mocksOf(group, members).current;
+        if (!m) return render();
+        loadItems();
+        var pool = interleave(members.map(function (e) {
+            return Headlines.quiz(e).map(function (q) { return Object.assign({}, q, { token: e.token }); });
+        }));
+        var memory = {};
+        members.forEach(function (e) { Object.assign(memory, e.memory || {}); });
+        // 틀렸던 문제, 아직 안 푼 문제, 오래된 문제 순으로 20문제
+        var questions = Course.pickQuestions(pool, memory, true, 0, chanceToday, 0, Course.MOCK_LIMIT);
+        if (!questions.length) { notice('전체 복습에 쓸 문제가 아직 없습니다.'); return render(); }
+        S = {
+            token: 'mock:' + group, mock: true, group: group, item: m, subject: members[0].subject,
+            headlines: [].concat.apply([], members.map(function (e) { return Headlines.build(e); })),
+            first: false, notes: [].concat.apply([], members.map(function (e) { return Headlines.notes(e); })),
+            material: members.map(function (e) { return e.material; }).join('\n'), missed: {},
+            questions: questions, steps: Course.sessionSteps(true), step: 0,
+            sessionNo: Math.max.apply(null, members.map(function (e) { return e.sessions || 0; })) + 1,
+            queue: [], index: 0, wrong: [], right: 0, retry: false, completed: false,
+            from: current === 'session' ? 'today' : current, keywords: keywordsOf(pool)
+        };
+        notice('');
+        ReadAd.track('report_open', group, 'mock');
+        show('session');
+        runStep();
     }
 
     // ---------- 복습 화면: 그 회차의 자료를 순서대로 제공 ----------
@@ -1924,7 +2084,7 @@
     }
     function dismissQuestion(why) {
         var q = S.queue[S.index];
-        var e = findEntry(S.token);
+        var e = findEntry(S.mock ? (q && q.token) : S.token);
         if (!q || !e) return;
         e.dismissed = (e.dismissed || []).concat([{ k: Course.questionKey(q), why: why }]).slice(-300);
         save(e);
@@ -1976,7 +2136,7 @@
             if (!right) S.queue.push(q);   // 기억날 때까지 뒤에 다시 넣는다
         } else {
             // 처음 푼 결과만 기록한다. 바로 다시 맞힌 것은 다음 회차에서도 먼저 나온다.
-            var e = findEntry(S.token);
+            var e = findEntry(S.mock ? q.token : S.token);
             remember(e, q, right, S.sessionNo);
             save(e);
             if (right) S.right++; else S.wrong.push(q);
@@ -2023,6 +2183,14 @@
     function completeRound() {
         if (S.completed) return;
         S.completed = true;
+        if (S.mock) {
+            var all = loadMocks(), g = all[S.group] || (all[S.group] = {});
+            g[S.item.date] = { doneOn: today, n: S.questions.length, right: S.right };
+            saveMocks(all);
+            loadEntries().filter(function (x) { return groupKey(x) === S.group; }).forEach(function (x) { x.sessions = Math.max(x.sessions || 0, S.sessionNo); save(x); });
+            ReadAd.track('report_done', S.group, 'mock');
+            return;
+        }
         var e = findEntry(S.token);
         var n = S.steps.indexOf('quiz') >= 0 ? S.questions.length : 0;
         e.plan = Course.complete(e.plan, S.item.id, today, { n: n, right: S.right });
@@ -2032,6 +2200,7 @@
     }
 
     function screenResult() {
+        if (S.mock) return screenMockResult();
         var e = findEntry(S.token);
         var st = Course.stateOf(e.plan, e.exam_date, today);
         var n = S.steps.indexOf('quiz') >= 0 ? S.questions.length : 0;
@@ -2058,6 +2227,27 @@
             foot(button('btn block', '이어서: ' + courseTitle(follow.e) + ' (' + roundSize(follow) + '문제)', function () { startSession(follow.e.token); }));
         }
         foot(button(more.length ? 'btn ghost block' : 'btn block', '오늘 화면으로', function () { endSession('today'); }));
+    }
+
+    function screenMockResult() {
+        var members = loadItems().filter(function (i) { return groupKey(i.e) === S.group; });
+        var body = screen('전체 복습', '복습을 마쳤습니다', 'result');
+        var card = el('div', 'card p-result');
+        var mascot = el('img', 'result-mascot');
+        mascot.src = 'icons/' + Mascot.get(window.RECOURSE_CHARACTER) + '.svg'; mascot.alt = ''; mascot.width = 64; mascot.height = 64;
+        card.appendChild(mascot);
+        card.appendChild(el('h2', 'card-title', S.questions.length + '문제 중 ' + S.right + '문제를 처음에 기억했습니다'));
+        card.appendChild(el('p', 'card-text', S.wrong.length ? '처음에 기억나지 않은 ' + S.wrong.length + '문제는 다음 복습에서 먼저 나옵니다.' : '모두 기억했습니다.'));
+        var upcoming = mocksOf(S.group, members.map(function (i) { return i.e; })).items.filter(function (m) { return m.state === 'upcoming'; })[0];
+        card.appendChild(el('p', 'card-text', upcoming ? '다음 전체 복습: ' + mdw(upcoming.date) : '남은 전체 복습이 없습니다.'));
+        body.appendChild(card);
+        if (members.length) {
+            var map = el('div', 'card result-map');
+            map.style.setProperty('--mid', subjectColor(S.group));
+            map.appendChild(subjectMap(members, members[0].e.exam_date, S.subject));
+            body.appendChild(map);
+        }
+        foot(button('btn block', '오늘 화면으로', function () { endSession('today'); }));
     }
 
     var SCREENS = { read: screenRead, quiz: startQuiz, reread: screenReread };
@@ -2747,7 +2937,7 @@
             var failed = done.results.filter(function (r) { return !r.data; }).length;
             var entry = {
                 token: ReadAd.uid(), subject: subject, type: type, material: text, exam_date: exam, created: today,
-                plan: Course.createPlan(today, exam, pendingLoad()), memory: {}, sessions: 0, mode: 'rule', group: group,
+                plan: trimFinal(Course.createPlan(today, exam, pendingLoad()), exam, groupStart(again.members)), memory: {}, sessions: 0, mode: 'rule', group: group,
                 unit: baseName.slice(0, 40)
             };
             var reasons = [];
@@ -3079,7 +3269,7 @@
             box.appendChild(lab);
         });
     }
-    function pAmount() { var c = document.querySelector('input[name="pAmt"]:checked'); return c ? Number(c.value) : 10; }
+    var PRACTICE_SIZE = 10;   // 연습은 10문제로 고정. 지난번에 틀렸거나 오래된 문제를 먼저 끌어와 복습을 돕는다
 
     function updatePoolNote() {
         var kinds = pKinds();
@@ -3211,7 +3401,6 @@
         startRound(practiceOrder(pool).slice(0, 10));
     }
 
-    document.querySelectorAll('input[name="pAmt"]').forEach(function (i) { i.addEventListener('change', updatePoolNote); });
     $('pReveal').addEventListener('click', function () {
         var q = P.queue[P.idx];
         if (P.essay) P.essay.reveal();
@@ -3229,7 +3418,7 @@
     $('pStart').addEventListener('click', function () {
         P.scope = pScope(); P.round = 1;
         var list = practiceOrder(poolFor(P.scope, pKinds()));
-        startRound(list.slice(0, Math.min(pAmount(), list.length)));
+        startRound(list.slice(0, Math.min(PRACTICE_SIZE, list.length)));
     });
     $('pRetry').addEventListener('click', function () { P.round++; startRound(shuffle(P.wrong)); });
     $('pAgain').addEventListener('click', function () { buildPracticeSetup(); pShow('setup'); });
@@ -3289,5 +3478,6 @@
     restoreDraft();
     ReadAd.trackVisitOnce();
     mergeLegacyParts();
+    trimLegacyFinals();
     render();
 })();

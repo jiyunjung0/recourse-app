@@ -8,13 +8,14 @@
     var BASE_POINTS = [0.07, 0.2, 0.43];   // 남은 기간에서의 위치 (자체 설계값)
     var LATE_POINT = 0.7;                  // 뒤쪽이 너무 비면 추가하는 위치
     var MAX_LAST_GAP = 10;                 // 최종 복습 앞의 빈 기간이 이 날수를 넘으면 추가
-    var SESSION_LIMIT = 20;                // 한 회차의 기본 문제 수. 단원 하나(최대 20문제)를 한 번에 다 낸다
-    var NEW_LIMIT = 20;                    // 한 회차에 새로 내는 문제의 최대 수
-    var REVIEW_ROOM = 6;                   // 새 문제가 많아도 틀린 문제에 남겨 두는 자리
-    var FINAL_LIMIT = 20;                  // 최종 복습의 문제 수
-    var DAILY_BUDGET = 60;                 // 하루에 풀 문제의 대략적인 상한. 단원이 3개를 넘게 겹치는 날에만 적용한다
-    var DAILY_FREE_UNITS = 3;              // 오늘 복습할 단원이 이 수 이하면 단원마다 원래 분량(최대 20문제)을 낸다
-    var MIN_PER_UNIT = 8;                  // 겹치는 날에도 단원마다 이만큼은 낸다 (그래서 단원이 아주 많으면 예산을 넘는다)
+    var SESSION_LIMIT = 10;                // 단원 복습(작은 복습)의 문제 수. 읽을거리 한 단원과 함께 10문제 안팎
+    var NEW_LIMIT = 10;                    // 한 회차에 새로 내는 문제의 최대 수
+    var REVIEW_ROOM = 4;                   // 새 문제가 많아도 틀린 문제에 남겨 두는 자리
+    var FINAL_LIMIT = 10;                  // 단원 복습의 마지막 회차 문제 수
+    var MOCK_LIMIT = 20;                   // 과목 전체 복습(모의고사)의 문제 수
+    var DAILY_BUDGET = 50;                 // 하루에 풀 문제의 대략적인 상한. 단원이 4개를 넘게 겹치는 날에만 적용한다
+    var DAILY_FREE_UNITS = 4;              // 오늘 복습할 단원이 이 수 이하면 단원마다 원래 분량(10문제)을 낸다
+    var MIN_PER_UNIT = 6;                  // 겹치는 날에도 단원마다 이만큼은 낸다 (그래서 단원이 아주 많으면 예산을 넘는다)
 
     function dayNum(s) { var p = s.split('-'); return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000); }
     function dateOf(n) { return new Date(n * 86400000).toISOString().slice(0, 10); }
@@ -268,7 +269,25 @@
         return parts.map(function (p) { return p.trim(); }).filter(Boolean);
     }
 
-    function roundName(item) { return item.final ? '최종 복습' : (item.index + 1) + '차 복습'; }
+    function roundName(item) { return item.mock ? '전체 복습' : (item.index + 1) + '차 복습'; }
+
+    /*
+     과목 전체 복습(모의고사) 날짜. 단원 복습(작은 복습)이 이어지는 사이사이에 과목 전체를 한 번에 푼다.
+      - 시작일(과목에 첫 단원을 넣은 날)부터 목표일까지가 5일 미만이면 만들지 않는다.
+      - 중간에 한 번(기간의 58%, 20일 이상이면 50%와 78%에서 두 번), 마지막은 목표일 전날이다.
+      - 날짜는 시작일과 목표일로만 정해서, 단원을 더 넣어도 바뀌지 않는다.
+    */
+    function mockDates(start, exam) {
+        var D = daysBetween(start, exam);
+        if (D < 5) return [];
+        var days = [];
+        (D >= 20 ? [0.5, 0.78] : [0.58]).forEach(function (f) {
+            var d = Math.round(D * f);
+            if (d >= 3 && d <= D - 3 && days.indexOf(d) < 0) days.push(d);
+        });
+        days.push(D - 1);
+        return days.sort(function (a, b) { return a - b; }).map(function (d) { return addDays(start, d); });
+    }
 
     // ---------- 자료 제공 ----------
     function questionKey(q) {
@@ -298,7 +317,7 @@
         return Math.max(MIN_PER_UNIT, Math.floor(DAILY_BUDGET / dueUnits));
     }
 
-    function pickQuestions(quiz, memory, isFinal, learnRounds, chance, cap) {
+    function pickQuestions(quiz, memory, isFinal, learnRounds, chance, cap, finalLimit) {
         memory = memory || {};
         var wrong = [], fresh = [], seen = [];
         quiz.forEach(function (q, order) {
@@ -319,7 +338,7 @@
         seen.sort(weakest(isFinal ? hardest : oldest));
         var out;
         if (isFinal) {
-            out = wrong.concat(fresh, seen).slice(0, FINAL_LIMIT);
+            out = wrong.concat(fresh, seen).slice(0, finalLimit || FINAL_LIMIT);
         } else {
             var share = Math.ceil(fresh.length / Math.max(1, learnRounds || 1));
             var newCount = Math.min(NEW_LIMIT, Math.max(Math.min(SESSION_LIMIT, fresh.length), share));
@@ -401,9 +420,9 @@
     }
 
     globalThis.Course = {
-        SESSION_LIMIT: SESSION_LIMIT, FINAL_LIMIT: FINAL_LIMIT,
+        SESSION_LIMIT: SESSION_LIMIT, FINAL_LIMIT: FINAL_LIMIT, MOCK_LIMIT: MOCK_LIMIT,
         addDays: addDays, daysBetween: daysBetween, offsets: offsets, createPlan: createPlan, addLoad: addLoad, spread: spread,
-        stateOf: stateOf, complete: complete, replan: replan, reschedule: reschedule, intensify: intensify, MIN_DENSE_DAYS: MIN_DENSE_DAYS, calendarRange: calendarRange, roundName: roundName,
+        stateOf: stateOf, complete: complete, replan: replan, reschedule: reschedule, intensify: intensify, MIN_DENSE_DAYS: MIN_DENSE_DAYS, calendarRange: calendarRange, roundName: roundName, mockDates: mockDates,
         questionKey: questionKey, pickQuestions: pickQuestions, dailyCap: dailyCap, learnRoundsLeft: learnRoundsLeft, unseenOf: unseenOf, recordAnswer: recordAnswer,
         sessionSteps: sessionSteps, reviewList: reviewList, reviewBlocks: reviewBlocks, splitParts: splitParts, PART_TARGET: PART_TARGET, PART_MAX: PART_MAX
     };

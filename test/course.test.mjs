@@ -122,19 +122,19 @@ test('목표일 당일에는 오늘 한 번만 남는다', () => assert.deepEqua
 const QUIZ = Array.from({ length: 30 }, (_, i) => ({ text: `${i}번 ____`, answer: `답${i}`, sentence: `${i}번 답${i}` }));
 
 test('오늘 복습할 단원이 많으면 단원당 문제 수를 줄이고, 적은 날은 줄이지 않는다', () => {
-    assert.deepEqual([1, 3].map((n) => C.dailyCap(n)), [0, 0]);
-    assert.deepEqual([4, 5, 6, 8, 12, 40].map((n) => C.dailyCap(n)), [15, 12, 10, 8, 8, 8]);
+    assert.deepEqual([1, 4].map((n) => C.dailyCap(n)), [0, 0]);
+    assert.deepEqual([5, 6, 8, 12, 40].map((n) => C.dailyCap(n)), [10, 8, 6, 6, 6]);
     const memory = C.recordAnswer({}, QUIZ[3], false, 1);
     const picked = C.pickQuestions(QUIZ, memory, true, undefined, undefined, 8);
     assert.equal(picked.length, 8);
     assert.equal(picked[0], QUIZ[3], '틀린 문제가 줄인 목록에서도 맨 앞이다');
-    assert.equal(C.pickQuestions(QUIZ, {}, true, undefined, undefined, 0).length, 20);
+    assert.equal(C.pickQuestions(QUIZ, {}, true, undefined, undefined, 0).length, 10);
     assert.equal(C.pickQuestions(QUIZ.slice(0, 5), {}, false, 3, undefined, 8).length, 5);
 });
-test('단원 하나(최대 20문제)는 한 회차에 다 낸다. 최종 복습도 20문제까지', () => {
-    assert.equal(C.pickQuestions(QUIZ.slice(0, 18), {}, false, 3).length, 18);
-    assert.equal(C.pickQuestions(QUIZ, {}, false, 3).length, 20);
-    assert.equal(C.pickQuestions(QUIZ, {}, true).length, 20);
+test('단원 복습은 한 회차에 10문제까지. 마지막 회차도 10문제까지', () => {
+    assert.equal(C.pickQuestions(QUIZ.slice(0, 8), {}, false, 3).length, 8);
+    assert.equal(C.pickQuestions(QUIZ, {}, false, 3).length, 10);
+    assert.equal(C.pickQuestions(QUIZ, {}, true).length, 10);
     assert.equal(C.pickQuestions(QUIZ.slice(0, 5), {}, false, 3).length, 5);
 });
 test('틀린 문제가 먼저, 그다음 안 푼 문제', () => {
@@ -142,7 +142,7 @@ test('틀린 문제가 먼저, 그다음 안 푼 문제', () => {
     C.pickQuestions(QUIZ, m, false, 3).forEach((q, i) => { m = C.recordAnswer(m, q, i !== 4, 1); });
     const second = C.pickQuestions(QUIZ, m, false, 3).map((q) => q.answer);
     assert.equal(second[0], '답4');
-    assert.deepEqual(second.slice(1, 4), ['답20', '답21', '답22']);
+    assert.deepEqual(second.slice(1, 4), ['답10', '답11', '답12']);
 });
 test('모두 한 번씩 푼 뒤에는 오래전에 푼 문제가 다시 나온다', () => {
     let m = {}, session = 0;
@@ -151,7 +151,7 @@ test('모두 한 번씩 푼 뒤에는 오래전에 푼 문제가 다시 나온�
         C.pickQuestions(QUIZ, m, false, 3).forEach((q) => { m = C.recordAnswer(m, q, true, session); });
     }
     const next = C.pickQuestions(QUIZ, m, false, 3).map((q) => q.answer);
-    assert.equal(next[0], '답20');
+    assert.equal(next[0], '답0');
 });
 test('최종 복습은 틀렸던 적이 많은 문제를 앞에 둔다', () => {
     let m = {};
@@ -182,20 +182,20 @@ function runCourse(total, D, wrongEvery) {
     return rounds;
 }
 test('문제가 적으면 매 회차 전부 낸다', () => assert.deepEqual(runCourse(5, 14).map((r) => r.size), [5, 5, 5, 5]));
-test('일정대로 하면 36문제까지는 최종 복습 전에 모두 한 번씩 만난다', () => {
-    for (const total of [1, 12, 13, 25, 36]) {
+test('일정대로 하면 30문제까지는 최종 복습 전에 모두 한 번씩 만난다', () => {
+    for (const total of [1, 12, 13, 25, 30]) {
         for (const D of [14, 30, 45]) {
             for (const wrongEvery of [0, 3, 1]) {
                 const rounds = runCourse(total, D, wrongEvery);
                 assert.equal(rounds[rounds.length - 1].unmetBefore, 0, `total=${total} D=${D} wrong=${wrongEvery} ${JSON.stringify(rounds)}`);
-                assert.ok(rounds.every((r) => r.size <= 26), JSON.stringify(rounds));
+                assert.ok(rounds.every((r) => r.size <= 14), JSON.stringify(rounds));
             }
         }
     }
 });
 test('회차가 적고 문제가 많으면 한 회차 분량을 넘기지 않고, 남는 것이 있다', () => {
     const rounds = runCourse(60, 3, 0);
-    assert.equal(rounds[0].size, 20);
+    assert.equal(rounds[0].size, 10);
     assert.ok(rounds[rounds.length - 1].unmetAfter > 0);
 });
 
@@ -438,4 +438,23 @@ test('큰 자료는 단원 크기가 고르다: 36쪽을 앞 32쪽 + 뒤 4쪽처
     assert.ok(Math.max(...sizes) < Math.min(...sizes) * 1.4, String(sizes));
     assert.ok(parts.every((p) => /^\[\d+쪽\]\n/.test(p)));
     assert.equal(noSpace(parts.join('\n')), noSpace(deck));
+});
+
+// ---------- 과목 전체 복습(모의고사) 날짜 ----------
+test('전체 복습: 5일 미만이면 없고, 보통은 중간 한 번과 목표일 전날', () => {
+    assert.deepEqual(C.mockDates('2026-12-01', '2026-12-05'), []);
+    assert.deepEqual(C.mockDates('2026-12-05', '2026-12-18'), ['2026-12-13', '2026-12-17']);
+    assert.deepEqual(C.mockDates('2026-12-01', '2026-12-07'), ['2026-12-04', '2026-12-06']);
+});
+test('전체 복습: 20일 이상이면 중간에 두 번, 날짜는 오름차순이고 목표일 전에 끝난다', () => {
+    const d = C.mockDates('2026-12-01', '2027-01-10');
+    assert.equal(d.length, 3);
+    assert.deepEqual(d, [...d].sort());
+    assert.equal(d[2], '2027-01-09');
+    assert.ok(d[0] > '2026-12-03' && d[1] < d[2]);
+});
+test('전체 복습: 시작일과 목표일로만 정해져서 같은 입력은 늘 같다', () => {
+    assert.deepEqual(C.mockDates('2026-12-05', '2026-12-18'), C.mockDates('2026-12-05', '2026-12-18'));
+    assert.equal(C.roundName({ mock: true, index: 0 }), '전체 복습');
+    assert.equal(C.roundName({ index: 1 }), '2차 복습');
 });
