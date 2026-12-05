@@ -132,3 +132,10 @@ test('한글 문서 PDF의 숫자가 제어 문자로 읽혀도 숫자로 되돌
     assert.ok(text.includes('(1) 의식적') && text.includes('(2) 모든'));
     assert.ok(!/[ --]/.test(text));
 });
+
+test('숫자가 밀린 쪽에서는 괄호 속 밀린 영어도 되돌리고, 다른 쪽의 (BPE) 같은 약어는 그대로 둔다', () => {
+    const [shifted] = P.pagesToText([[body(700, '유물론(NBUFSJBMJTN)은 전제 () 에서 나온다.', 300)]]);
+    assert.ok(shifted.includes('(materialism)') && shifted.includes('(1)'));
+    const [plain] = P.pagesToText([[body(700, '바이트 쌍 인코딩(BPE)은 어휘를 만든다.', 300)]]);
+    assert.ok(plain.includes('(BPE)'));
+});
