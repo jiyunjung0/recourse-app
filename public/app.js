@@ -887,9 +887,9 @@
             var one = by[key];
             if (!one.parts.length) return key;
             var all = one.parts.filter(function (x, i, a) { return a.indexOf(x) === i; });
-            return all.length === one.n ? key + ' 전체' : key + ' 묶음 ' + rangeText(all) + ' (' + one.n + '개 중)';
+            return all.length === one.n ? key + ' 전체' : key + ' 묶음 ' + rangeText(all);
         });
-        return scopes.join(', ') + (rounds.length ? ' · ' + rounds.join(', ') : '');
+        return scopes.join(', ');
     }
 
     // 고른 날의 복습. 과목마다 한 줄, 누르면 그 과목(단원이 여럿이면 과목 화면)으로 간다
@@ -2839,8 +2839,9 @@
     var current = 'today', lastTab = 'today', pushed = false, skipPop = false, hasCourse = false;
 
     function drawFab() {
-        $('fab').hidden = !(hasCourse && current === 'today');
-        $('addSched').hidden = !(hasCourse && current === 'materials');
+        // 새 과목은 아래 메뉴의 "과목 추가"로 한다
+        $('fab').hidden = true;
+        $('addSched').hidden = true;
     }
 
     function paint(name) {
@@ -2881,7 +2882,7 @@
         goBack();
     });
 
-    document.querySelectorAll('.tab').forEach(function (t) {
+    document.querySelectorAll('.tab[data-view], .app-gear').forEach(function (t) {
         t.addEventListener('click', function () { show(t.dataset.view); });
     });
     $('fab').addEventListener('click', function () { openNewCourse(); });
