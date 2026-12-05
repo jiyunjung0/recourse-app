@@ -661,4 +661,3 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .path-toggle { display: block; margin: 6px auto 0; padding: 8px 16px; border: 0; border-radius: 999px; background: var(--track); color: var(--ink); font: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer; }
 .goal-pet svg { display: block; }
 
-.strip-svg { display: block; width: 100%; max-width: 420px; margin: 0 auto; overflow: visible; }
