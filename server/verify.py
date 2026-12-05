@@ -587,6 +587,69 @@ def _balanced(judges, rejected):
     return kept
 
 
+def _numbers_of(sentences, texts):
+    """원문 문장(글)들의 번호(1부터)."""
+    index = {}
+    for i, sentence in enumerate(sentences):
+        index.setdefault(sentence, i + 1)
+    return [index[t] for t in dict.fromkeys(texts) if t in index]
+
+
+def repair_wants(result, sentences, want_judges):
+    """고쳐 쓰기로 채울 것: (더 필요한 O/X 수, 모범 답안이 없는 서술형 번호들, 요약이 없는 정리 번호들). 번호는 1부터."""
+    judges = max(0, min(want_judges, judge_limit(sentences)) - len(result.get('judges', [])))
+    answers = [n for n, e in enumerate(result.get('essays', []), 1) if 'answer' not in e]
+    summaries = [n for n, b in enumerate(result.get('notes', []), 1) if 'summary' not in b]
+    return judges, answers, summaries
+
+
+def repair_result(result, sentences, raw):
+    """
+    고쳐 쓰기로 받은 답(raw)을 원문 확인(check_judges, check_answer, _summary)에 통과한 것만 결과에 합친다.
+    O/X는 이미 쓴 근거 문장을 다시 쓰지 않는다. (결과, {'judges': 수, 'answers': 수, 'summaries': 수})
+    """
+    raw = raw if isinstance(raw, dict) else {}
+    out, added = dict(result), {'judges': 0, 'answers': 0, 'summaries': 0}
+    judges = list(result.get('judges', []))
+    used = {j['sentence'] for j in judges}
+    fresh, _rej = check_judges(sentences, raw.get('judges'), judge_limit(sentences))
+    for judge in fresh:
+        if len(judges) >= judge_limit(sentences):
+            break
+        if judge['sentence'] not in used:
+            used.add(judge['sentence'])
+            judges.append(dict(judge, by='repair'))
+            added['judges'] += 1
+    out['judges'] = _balanced(judges, [])
+    essays = list(result.get('essays', []))
+    for entry in _list(raw.get('answers')):
+        if not isinstance(entry, dict) or type(entry.get('no')) is not int or not 1 <= entry['no'] <= len(essays):
+            continue
+        essay = essays[entry['no'] - 1]
+        if 'answer' in essay:
+            continue
+        pool = _numbers_of(sentences, [s for item in essay['items'] for s in item['sources']])
+        answer = check_answer(sentences, entry.get('answer'), pool)
+        if answer:
+            essays[entry['no'] - 1] = dict(essay, answer=answer)
+            added['answers'] += 1
+    out['essays'] = essays
+    notes = list(result.get('notes', []))
+    for entry in _list(raw.get('summaries')):
+        if not isinstance(entry, dict) or type(entry.get('no')) is not int or not 1 <= entry['no'] <= len(notes):
+            continue
+        block = notes[entry['no'] - 1]
+        if 'summary' in block:
+            continue
+        pool = _numbers_of(sentences, [s for p in block['points'] for s in p['sources']])
+        summary = _summary(sentences, entry.get('summary'), pool)
+        if summary:
+            notes[entry['no'] - 1] = dict(block, summary=summary)
+            added['summaries'] += 1
+    out['notes'] = notes
+    return out, added
+
+
 def essay_stats(result):
     """서술형 채점 항목 중 원문 문장으로 바뀌었거나 원문을 거의 옮긴 것. (전체 수, 그런 항목 수)"""
     items = [i for essay in result.get('essays', []) for i in essay['items']]

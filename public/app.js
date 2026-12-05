@@ -423,7 +423,7 @@
         }
         steps.push({ kind: 'goal' });
 
-        var W = 300, CX = 160, SWAY = 34, STEP = 56, TOP = 34;
+        var W = 300, CX = 160, SWAY = 34, STEP = 64, TOP = 74;
         var H = TOP + (steps.length - 1) * STEP + 36;
         var pos = steps.map(function (st, i) { return { x: CX + [0, -1, 0, 1][i % 4] * SWAY, y: TOP + i * STEP }; });
         var nowAt = -1;
@@ -500,16 +500,31 @@
             side(x, r, y, ev.date === today ? '오늘' : mdw(ev.date), ev.date === today ? (big ? '전체 복습' : '시작하기') : (big ? '전체 복습 · ' + whenText(ev.date) : whenText(ev.date)), now ? rim : (missed ? 'var(--warn-ink)' : null));
         });
 
-        // 작은 물범: 지금 할 복습 옆에 있다
+        // 물범: 지금 할 복습 원 위에 올라서서 게임 캐릭터처럼 웅크렸다 뛰고 착지한다
         if (nowAt >= 0) {
-            var np = pos[nowAt], rr = steps[nowAt].kind === 'big' ? 20 : 12, size = 42;
-            var holder = svgEl('g', {});
-            var pet = petSvg(color, size);
-            pet.setAttribute('x', Math.min(W - size - 2, np.x + rr + 12));
-            pet.setAttribute('y', np.y - size / 2 - 2);
-            holder.appendChild(pet);
-            if (!(window.Runner && Runner.reduced)) holder.appendChild(svgEl('animateTransform', { attributeName: 'transform', type: 'translate', values: '0 0;0 -3;0 0', dur: '1.4s', repeatCount: 'indefinite' }));
-            svg.appendChild(holder);
+            var np = pos[nowAt], rr = steps[nowAt].kind === 'big' ? 20 : 12, size = 36;
+            var feet = svgEl('g', { transform: 'translate(' + np.x + ' ' + (np.y - rr + 3) + ')' });
+            var shadow = svgEl('ellipse', { cx: 0, cy: 1, rx: 11, ry: 3, fill: '#000000', opacity: 0.16 });
+            feet.appendChild(shadow);
+            var hop = svgEl('g', {});
+            var squash = svgEl('g', {});
+            var body = svgEl('g', { transform: 'translate(' + (-size / 2) + ' ' + (-size + 2) + ')' });
+            body.appendChild(petSvg(color, size));
+            squash.appendChild(body);
+            hop.appendChild(squash);
+            feet.appendChild(hop);
+            if (!(window.Runner && Runner.reduced)) {
+                var T = { dur: '1.7s', repeatCount: 'indefinite', calcMode: 'spline' };
+                function anim(parent, type, keyTimes, values) {
+                    var n = values.split(';').length - 1;
+                    parent.appendChild(svgEl('animateTransform', Object.assign({ attributeName: 'transform', type: type, keyTimes: keyTimes, values: values,
+                        keySplines: new Array(n).fill('0.4 0 0.6 1').join(';') }, T)));
+                }
+                anim(hop, 'translate', '0;0.14;0.4;0.7;1', '0 0;0 0;0 -15;0 0;0 0');
+                anim(squash, 'scale', '0;0.12;0.4;0.7;0.8;1', '1 1;1.1 0.88;0.94 1.08;1.12 0.86;1 1;1 1');
+                anim(shadow, 'scale', '0;0.14;0.4;0.7;1', '1 1;1 1;0.7 0.7;1 1;1 1');
+            }
+            svg.appendChild(feet);
         }
         return svg;
     }

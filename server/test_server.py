@@ -1851,3 +1851,69 @@ class PdfJunkTest(unittest.TestCase):
         item, _ = verify._quiz_from('Overfitting: the model fits the noise in the training data', 'Overfitting')
         self.assertIsNotNone(item)
 
+
+
+REPAIR_TEXT = '\n'.join([
+    '한계효용은 어떤 재화를 한 단위 더 소비할 때 추가로 얻는 만족의 크기이다.',
+    '같은 재화를 계속 소비할수록 한계효용은 점점 줄어든다.',
+    '한계효용이 0보다 크면 총효용은 계속 늘어나지만 늘어나는 폭은 작아진다.',
+    '한계효용이 0이 되는 지점에서 총효용은 최대가 된다.',
+    '한계효용이 음수가 되면 총효용은 오히려 줄어든다.',
+    '소비량이 늘수록 한계효용이 줄어들기 때문에 소비자는 가격이 낮아져야 더 많이 사려고 한다.',
+    '물은 흔해서 한계효용이 낮기 때문에 가격이 낮다.',
+    '다이아몬드는 희소해서 한계효용이 높기 때문에 가격이 높다.',
+])
+RS = verify.split_sentences(REPAIR_TEXT)
+REPAIR_MAIN = {
+    'notes': [{'title': '총효용과 한계효용', 'kind': 'cause',
+               'points': [{'text': '한계효용이 0보다 크면 총효용이 늘어난다', 'refs': [3]}, {'text': '한계효용이 0이 되면 총효용이 최대가 된다', 'refs': [4]}]}],
+    'essays': [{'type': 'explain', 'question': '한계효용이 변하면 총효용은 어떻게 달라지는가? 이유와 함께 설명하라.',
+                'items': [{'text': '한계효용이 0보다 크면 총효용이 늘어난다', 'refs': [3]}, {'text': '한계효용이 0이 되면 총효용이 최대가 된다', 'refs': [4]}]}],
+}
+REPAIR_FIX = {
+    'judges': [{'ref': 6, 'statement': '소비량이 늘수록 한계효용이 늘어나서 소비자는 가격이 낮아져야 더 많이 사려고 한다.', 'truth': False}],
+    'answers': [{'no': 1, 'answer': {'text': '한계효용이 0보다 크면 총효용은 늘어나고, 한계효용이 0이 되는 지점에서 총효용은 최대가 된다.', 'refs': [3, 4]}}],
+    'summaries': [{'no': 1, 'summary': {'text': '총효용은 한계효용이 0이 될 때까지 늘다가 그 지점에서 최대가 된다', 'refs': [3, 4]}}],
+}
+
+
+class RepairTests(unittest.TestCase):
+    def base(self):
+        result = verify.verify(RS, REPAIR_MAIN)
+        self.assertNotIn('answer', result['essays'][0])
+        self.assertNotIn('summary', result['notes'][0])
+        return result
+
+    def test_missing_pieces_are_listed(self):
+        want, answers, summaries = verify.repair_wants(self.base(), RS, 3)
+        self.assertEqual((answers, summaries), ([1], [1]))
+        self.assertGreater(want, 0)
+
+    def test_repaired_pieces_are_checked_against_the_source(self):
+        merged, added = verify.repair_result(self.base(), RS, REPAIR_FIX)
+        self.assertEqual((added['answers'], added['summaries']), (1, 1))
+        self.assertIn('answer', merged['essays'][0])
+        self.assertIn('summary', merged['notes'][0])
+
+    def test_invented_answer_is_not_added(self):
+        bad = {'answers': [{'no': 1, 'answer': {'text': '한계효용이 0이면 총효용이 30퍼센트 늘고 소비자가 1500원을 더 낸다고 한다.', 'refs': [3, 4]}}]}
+        merged, added = verify.repair_result(self.base(), RS, bad)
+        self.assertEqual(added['answers'], 0)
+        self.assertNotIn('answer', merged['essays'][0])
+
+    def test_run_repair_asks_once_and_keeps_result_on_failure(self):
+        fake = Fake(json.dumps(REPAIR_FIX, ensure_ascii=False))
+        merged, count = server_app.run_repair(fake, self.base(), RS, '경제학')
+        self.assertEqual(len(fake.calls), 1)
+        self.assertGreaterEqual(count, 2)
+        self.assertIn('총효용', fake.calls[0][1]['content'])
+        broken = Fake(RuntimeError('x'))
+        same, none = server_app.run_repair(broken, self.base(), RS, '경제학')
+        self.assertEqual(none, 0)
+        self.assertEqual(same['essays'], self.base()['essays'])
+
+    def test_short_material_is_not_repaired(self):
+        fake = Fake('{}')
+        result = verify.verify(S, {})
+        self.assertEqual(server_app.run_repair(fake, result, S, '한국사'), (result, 0))
+        self.assertEqual(fake.calls, [])

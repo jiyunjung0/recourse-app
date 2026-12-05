@@ -218,6 +218,38 @@ def fill_gaps(backend, result, sentences, material_type, subject, deadline=None)
     return merged, added, len(missing)
 
 
+REPAIR_JUDGES = 3          # 자료가 충분히 길면 O/X가 이보다 적게 남았을 때 한 번 더 쓰게 한다
+REPAIR_MIN_SENTENCES = 8
+REPAIR_MIN_LEFT = 10       # 초. 남은 시간이 이보다 적으면 고쳐 쓰기를 하지 않는다
+
+
+def run_repair(backend, result, sentences, subject, deadline=None):
+    """
+    원문 확인에서 빠진 부분(O/X 부족, 서술형 모범 답안, 정리 요약)만 모아 한 번 더 쓰게 한다. 실패해도 이미 만든 결과는 그대로 쓴다.
+    (결과, 더한 항목 수)
+    """
+    if len(sentences) < REPAIR_MIN_SENTENCES:
+        return result, 0
+    if deadline and time.monotonic() > deadline - REPAIR_MIN_LEFT:
+        return result, 0
+    want, no_answer, no_summary = verify.repair_wants(result, sentences, REPAIR_JUDGES)
+    if not want and not no_answer and not no_summary:
+        return result, 0
+    used = sorted(set(verify._numbers_of(sentences, [j['sentence'] for j in result.get('judges', [])])))
+    essays = [(n, e['question'], [i['text'] for i in e['items']], verify._numbers_of(sentences, [s for i in e['items'] for s in i['sources']]))
+              for n, e in enumerate(result['essays'], 1) if n in no_answer]
+    notes = [(n, b['title'] or '(제목 없음)', [p['text'] for p in b['points']], verify._numbers_of(sentences, [s for p in b['points'] for s in p['sources']]))
+             for n, b in enumerate(result['notes'], 1) if n in no_summary]
+    messages = generator.build_repair_messages(sentences, subject, want, used, essays, notes)
+    try:
+        raw = generator.parse_repair(backend.complete(messages))
+    except Exception as error:      # 원문은 로그에 남기지 않는다
+        log.error('고쳐 쓰기 실패: %s', type(error).__name__)
+        return result, 0
+    merged, added = verify.repair_result(result, sentences, raw)
+    return merged, sum(added.values())
+
+
 def run_math(backend, sentences, formulas, subject, deadline=None):
     """
     자료에 수식이 있으면 계산 문제를 따로 한 번 묻는다. 실패해도 코스 만들기는 계속된다(계산 문제만 빠진다).
@@ -257,12 +289,13 @@ def build_course(backends, sentences, material_type, subject, time_budget=None, 
         attempts += tried
         if result:
             result, gap_added, gap_regions = fill_gaps(backend, result, sentences, material_type, subject, deadline)
+            result, repaired = run_repair(backend, result, sentences, subject, deadline)
             result, code_judges = verify.add_code_judges(result, sentences)
             result, added = verify.top_up(result, sentences)
             total, copied = verify.copy_stats(result)
             maths, rejected_m = run_math(backend, sentences, list(formulas or ()), subject, deadline)
             result = dict(result, rejected=dict(result['rejected'], maths=rejected_m))
-            return {'ok': True, 'mode': 'ai', 'model': backend.name, 'attempts': attempts, 'topped_up': added, 'code_judges': code_judges, 'gap_regions': gap_regions, 'gap_added': gap_added,
+            return {'ok': True, 'mode': 'ai', 'model': backend.name, 'attempts': attempts, 'topped_up': added, 'code_judges': code_judges, 'repaired': repaired, 'gap_regions': gap_regions, 'gap_added': gap_added,
                     'note_points': total, 'note_copied': copied, 'maths': maths,
                     'ms': int((time.monotonic() - started) * 1000), **result}
     return {'ok': True, 'mode': 'kiwi', 'model': '', 'fallback': reason, 'attempts': attempts, 'maths': [],
