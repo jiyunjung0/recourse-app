@@ -1602,7 +1602,7 @@ class ProviderTest(unittest.TestCase):
         env = {'HF_TOKEN': 'hf-test-value', 'ANTHROPIC_API_KEY': 'test-value'}
         original = providers.ClaudeBackend.__init__
 
-        def without_sdk(self, model=providers.CLAUDE_DEFAULT_MODEL, effort='low', client=None):
+        def without_sdk(self, model=providers.CLAUDE_DEFAULT_MODEL, effort='low', client=None, api_key=None):
             original(self, model, effort, client=object())
 
         providers.ClaudeBackend.__init__ = without_sdk
@@ -1902,6 +1902,18 @@ class QualityReviewTests(unittest.TestCase):
         for text in ['But, each step of decoding requires different part of the source sequence', 'This will result in divergence of your network quickly.',
                      '그래서 후보가 많을수록 더 많은 데이터가 필요하다.']:
             self.assertFalse(verify.claim_like(text), text)
+
+
+class ClaudeKeyFromEnvDictTests(unittest.TestCase):
+    def test_key_passed_in_an_env_dict_reaches_the_client(self):
+        import os
+        saved = os.environ.pop('ANTHROPIC_API_KEY', None)
+        try:
+            backend = providers.from_env({'ANTHROPIC_API_KEY': 'sk-ant-test-key-' + 'x' * 20, 'LLM_ORDER': 'claude'})[0]
+            self.assertEqual(backend.client.api_key, 'sk-ant-test-key-' + 'x' * 20)
+        finally:
+            if saved is not None:
+                os.environ['ANTHROPIC_API_KEY'] = saved
 
 
 

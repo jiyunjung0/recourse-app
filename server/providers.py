@@ -118,10 +118,11 @@ def error_message(response, secret):
 class ClaudeBackend:
     service = 'Anthropic'
 
-    def __init__(self, model=CLAUDE_DEFAULT_MODEL, effort='low', client=None):
+    def __init__(self, model=CLAUDE_DEFAULT_MODEL, effort='low', client=None, api_key=None):
         if client is None:
             import anthropic
-            client = anthropic.Anthropic(timeout=CLAUDE_TIMEOUT, max_retries=0)
+            # api_key가 없으면 SDK가 환경 변수 ANTHROPIC_API_KEY를 읽는다. 환경 변수 딕셔너리로 키를 넘기는 경우(tools/run_with_ai.py)는 직접 준다
+            client = anthropic.Anthropic(api_key=api_key or None, timeout=CLAUDE_TIMEOUT, max_retries=0)
         self.name, self.effort, self.client = model, effort, client
 
     schema_aware = True      # complete()가 schema를 받는다 (계산 문제를 따로 쓰게 할 때)
@@ -249,7 +250,7 @@ def from_env(env=None):
         makers['huggingface'] = lambda: HFApiBackend(value('HF_TOKEN'), value('HF_MODEL', HF_DEFAULT_MODEL))
     if value('ANTHROPIC_API_KEY'):
         effort = env.get('CLAUDE_EFFORT', 'low').strip()
-        makers['claude'] = lambda: ClaudeBackend(value('CLAUDE_MODEL', CLAUDE_DEFAULT_MODEL), effort)
+        makers['claude'] = lambda: ClaudeBackend(value('CLAUDE_MODEL', CLAUDE_DEFAULT_MODEL), effort, api_key=value('ANTHROPIC_API_KEY'))
     order = [name.strip().lower() for name in value('LLM_ORDER', DEFAULT_ORDER).split(',')]
     out = []
     for name in dict.fromkeys(order):
