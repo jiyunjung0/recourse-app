@@ -519,17 +519,6 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .pdf-range { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; font-size: 0.9rem; }
 .pdf-range input { width: 68px; min-height: 40px; padding: 6px 8px; border: 1.5px solid var(--line); border-radius: 10px; font-size: 16px; background: var(--card); }
 /* PDF 그림·수식 읽기 */
-.pdf-see { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
-.pdf-see[hidden] { display: none; }
-.see-title { font-size: 0.92rem; font-weight: 600; color: var(--ink); }
-.see-title small { font-weight: 400; color: var(--sub); margin-left: 6px; }
-.see-pages { display: flex; flex-wrap: wrap; gap: 6px 8px; margin-top: 10px; }
-.see-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1.5px solid var(--line); border-radius: 999px; font-size: 0.82rem; color: var(--ink); background: var(--paper); }
-.see-chip input { width: 16px; height: 16px; accent-color: var(--accent); }
-.see-extra { display: flex; align-items: center; gap: 8px; white-space: nowrap; margin-top: 10px; font-size: 0.84rem; color: var(--sub); }
-.field .see-extra input[type="text"] { flex: none; width: 140px; min-height: 40px; padding: 6px 10px; border: 1.5px solid var(--line); border-radius: 10px; font-size: 16px; background: var(--card); }
-.see-actions { display: flex; gap: 8px; margin-top: 10px; }
-.see-actions .btn[disabled] { opacity: 0.5; }
 .pdf-glue { display: flex; gap: 8px; align-items: flex-start; margin-top: 10px; font-size: 0.82rem; color: var(--sub); }
 .pdf-glue input { flex: none; width: 18px; height: 18px; accent-color: var(--accent); }
 .count-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -12px 0 18px; font-size: 0.82rem; color: var(--sub); }
