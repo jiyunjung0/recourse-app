@@ -133,7 +133,8 @@ class ClaudeBackend:
         if self.effort:
             output['effort'] = self.effort
         request = {
-            'model': self.name, 'max_tokens': CLAUDE_MAX_TOKENS, 'system': system,
+            # 같은 지시문을 호출마다 다시 보내므로 캐시해 두면 다음 호출에서 입력 값이 크게 줄어든다 (읽기는 일반 입력의 10분의 1)
+            'model': self.name, 'max_tokens': CLAUDE_MAX_TOKENS, 'system': [{'type': 'text', 'text': system, 'cache_control': {'type': 'ephemeral'}}],
             'messages': [m for m in messages if m['role'] != 'system'], 'output_config': output,
         }
         response = self._create(request)

@@ -1665,7 +1665,7 @@ class ProviderTest(unittest.TestCase):
         backend, calls = self.claude('claude-opus-5-5')
         self.assertEqual(backend.complete(self.MESSAGES), '{"headlines": [], "quizzes": []}')
         where, sent = calls[0]
-        self.assertEqual((where, sent['model'], sent['system']), ('beta', 'claude-opus-5-5', '지시'))
+        self.assertEqual((where, sent['model'], sent['system']), ('beta', 'claude-opus-5-5', [{'type': 'text', 'text': '지시', 'cache_control': {'type': 'ephemeral'}}]))
         self.assertEqual([m['role'] for m in sent['messages']], ['user'])
         self.assertEqual((sent['betas'], sent['fallbacks']), ([providers.FALLBACK_BETA], 'default'))
         self.assertEqual(sent['output_config']['effort'], 'low')
