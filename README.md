@@ -36,7 +36,7 @@ python -m unittest server.test_server
 ```powershell
 npm test
 ```
-(2026-12-06 기준 서버 242개, 웹 157개 통과)
+(2026-12-06 기준 서버 245개, 웹 157개 통과)
 
 ### 환경변수 (서버가 읽는다. 값은 코드와 저장소에 넣지 않는다)
 | 이름 | 필요 | 설명 |
@@ -83,7 +83,7 @@ npx netlify-cli deploy --prod --dir netlify_dist --create-site 사이트이름
 |---|---|
 | HTML·CSS·JavaScript, SVG 코스 지도, pdf.js | 구현, 배포 |
 | PWA | 구현(서비스 워커, 홈 화면 설치). 배포 주소(https)에서 동작 |
-| FastAPI | 구현, 배포(Vercel). 시험 242개 |
+| FastAPI | 구현, 배포(Vercel). 시험 245개 |
 | Claude API | 구현, **운영에서 사용 중**(Sonnet 5.5). 로컬 평가 20개 구간 통과 |
 | 원문 확인 + Kiwi(kiwipiepy) | 구현·시험. AI가 쓴 문장을 원문과 대조해 어긋나면 원문으로 바꾸거나 뺀다 |
 | ts-fsrs 문제 순서 | 구현(`public/recall.js`) |

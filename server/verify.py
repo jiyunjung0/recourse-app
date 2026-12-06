@@ -503,10 +503,34 @@ def _label(value, document):
     return label
 
 
+_STEP_HEAD = re.compile(r'^\s*(?:Step|Phase|Stage)\s*#?\d{1,2}\s*[:.)]\s*', re.I)
+_ANSWER_ONLY = re.compile(r'^(?:None|Yes|No)\b\s*[,.:;]', re.I)
+
+
+def bare_fragment(text, label=''):
+    """
+    혼자 읽어서는 뜻이 통하지 않는 조각인가. 예: "Inference", "Retrieved passage", "Step 5: Inference",
+    앞 줄의 질문 없이 답만 남은 "None, as ..." , 낱말 하나뿐인 한국어 줄.
+    이름표(label)가 있으면 화면에 "이름표: 항목"으로 함께 보여 뜻이 통하므로("Premise: Retrieved passage"),
+    비었거나 이름표를 되풀이한 것만 조각으로 본다.
+    """
+    text = _STEP_HEAD.sub('', _clean(text))
+    label = _clean(label)
+    if label:
+        return not text or nlp.squash(text).lower() == nlp.squash(label).lower()
+    if not text or _ANSWER_ONLY.match(text):
+        return True
+    if meaning.is_english(text):
+        return len(re.findall(r"[A-Za-z0-9][\w'\-]*", text)) <= 2
+    return len(text.split()) <= 1 and len(text) < 6
+
+
 def check_point(sentences, item, pool=(), max_refs=MAX_REFS):
     """
     정리 문장이나 채점 항목 하나. (결과 또는 None, 이유 또는 None)
     근거 번호가 없으면 버린다. 근거는 있는데 문장이 확인을 통과하지 못하면 원문 문장을 대신 쓴다(verbatim).
+    원문 문장은 AI가 쓴 문장과 가장 가까운 한 줄만 쓴다(관계없는 두 줄을 이어 붙이지 않는다).
+    AI 문장이든 대신 쓴 원문이든 혼자 뜻이 통하지 않는 조각이면 버린다.
     """
     if not isinstance(item, dict):
         return None, '형식이 잘못된 항목'
@@ -521,8 +545,13 @@ def check_point(sentences, item, pool=(), max_refs=MAX_REFS):
     elif text:
         problem, new_words = check_statement(text, sentences, refs, pool, lenient=True)
     if problem:
-        sources = [sentences[i - 1] for i in refs[:2]]
-        return {'text': ' '.join(sources), 'sources': sources, 'extra': [], 'verbatim': True}, problem
+        candidates = [sentences[i - 1] for i in refs[:2]]
+        best = max(candidates, key=lambda s: similarity(text, s)) if text else candidates[0]
+        if bare_fragment(best):
+            return None, problem
+        return {'text': best, 'sources': [best], 'extra': [], 'verbatim': True}, problem
+    if bare_fragment(text, _clean(item.get('label'))):
+        return None, '혼자 뜻이 통하지 않는 조각'
     sources = [sentences[i - 1] for i in refs]
     point = {'text': text, 'sources': sources, 'extra': new_words}
     label = _label(item.get('label'), ' '.join(sentences))

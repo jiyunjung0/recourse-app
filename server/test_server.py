@@ -1992,6 +1992,36 @@ class PdfJunkTest(unittest.TestCase):
         self.assertIsNotNone(item)
 
 
+class FragmentPointTest(unittest.TestCase):
+    """실제 영어 슬라이드 결과에서 본 조각: 이름표 없는 한두 낱말, 질문 없이 답만 남은 줄, 관계없는 두 원문 줄을 이어 붙인 항목."""
+    S = ['Dense retriever is trained based on BERT (similar to DPR)',
+         'Query: instruction, Passage: API document',
+         'Step 5: Inference',
+         'Format reward is not used, as LLMs already adhere to structure']
+
+    def test_bare_fragments_without_a_label_are_dropped(self):
+        for text in ['Inference', 'Model fine-tuning', 'Step 5: Inference', 'None, as LLMs already adhere to structure', '추론']:
+            self.assertTrue(verify.bare_fragment(text), text)
+        for text in ['Retrieved passage is used as the premise', '학문 연구와 정책 자문을 맡은 기관']:
+            self.assertFalse(verify.bare_fragment(text), text)
+
+    def test_a_label_gives_enough_context(self):
+        self.assertFalse(verify.bare_fragment('Retrieved passage', 'Premise'))
+        self.assertFalse(verify.bare_fragment('None, as LLMs already adhere to structure', 'Format reward'))
+        self.assertTrue(verify.bare_fragment('Premise', 'Premise'))
+        value, reason = verify.check_point(self.S, {'label': 'Step 5', 'text': 'Inference', 'refs': [3]})
+        self.assertEqual((value['text'], reason), ('Inference', None))
+        value, reason = verify.check_point(self.S, {'text': 'Inference', 'refs': [3]})
+        self.assertIsNone(value)
+
+    def test_fallback_uses_the_closest_single_source_and_never_a_fragment(self):
+        value, _ = verify.check_point(self.S, {'text': 'Dense retriever trained on BERT, like DPR, with made-up GPT words', 'refs': [1, 2]})
+        self.assertEqual((value['text'], value['sources'], value['verbatim']), (self.S[0], [self.S[0]], True))
+        value, reason = verify.check_point(self.S, {'text': 'Inference uses GPT', 'refs': [3]})
+        self.assertIsNone(value)
+        self.assertTrue(reason)
+
+
 class SlideCleanupTest(unittest.TestCase):
     """실제 영어 강의 슬라이드 PDF(78쪽)에서 본 문제: 제목이 항목 뒤에 붙고, 애니메이션으로 같은 항목이 여러 쪽에 되풀이되고, 인용 번호가 섞인다."""
     DECK = '\n'.join([

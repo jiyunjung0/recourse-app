@@ -156,7 +156,12 @@ ENGLISH_GUIDE = """
 이 원문은 영어다. 한국어로 옮겨 쓴 항목은 원문과 대조할 수 없어 버려진다.
 - title, summary, label, point의 text, 서술형 items와 answer, O/X statement는 모두 **영어**로 쓴다. 한국어로 옮기거나 한국어를 섞지 않는다.
 - 서술형 question만 영어로 쓰되 한 문장으로 짧게 쓴다. 영어 낱말은 원문의 것을 그대로 쓴다.
-- 정리는 원문을 옮기지 않고 줄인다: 명사구 중심으로 군더더기를 덜고(예: "Affordance - attribute that shows how to use an object"), 원문 문장 그대로는 쓰지 않는다.
+- 정리는 원문을 옮기지 않고 줄인다: 군더더기를 덜되(예: "Affordance - attribute that shows how to use an object"), 원문 문장 그대로는 쓰지 않는다.
+- point의 text는 슬라이드를 안 본 사람도 혼자 읽고 뜻을 아는 짧은 진술이다. 무엇이 무엇을 하는지(주어와 동사, 또는 "A: B" 꼴의 뜻풀이)가 있어야 한다.
+  나쁜 예(혼자 뜻이 안 통함): "Inference", "Model fine-tuning", "Retrieved passage", "Question and answer", "Pass and Win", "None, as LLMs already adhere to structure"
+  좋은 예: "Retrieved passage is used as the premise", "Question and answer are used as the hypothesis"
+  낱말은 근거 문장의 것을 그대로 쓰고 이어 주는 말(is, are, used as, so)만 더한다. 부정(not, no)은 원문에 있을 때만 쓴다.
+  "Step 4:", "Key idea:" 같은 머리표만 남은 줄, "A → B" 대응의 한쪽만 옮긴 줄, 앞 줄의 질문 없이 답만 남은 줄은 쓰지 않는다. 단계 이름은 label에 넣고 text에는 그 단계에서 하는 일을 쓴다.
 - 빈칸 answer는 명사나 명사구다. -ing, -ed, -ly로 끝나는 낱말과 and, which, that 같은 기능어는 고르지 않는다."""
 
 
@@ -471,6 +476,7 @@ RETRY_NOTE = ('방금 답은 쓸 수 없었다. 원문에 있는 말만 사용�
 
 COPY_NOTE = ('방금 정리는 원문 문장을 거의 그대로 옮긴 것이 많았다. 옮기지 말고 구조로 다시 정리한다. '
              '묶음마다 한 문장 결론(summary)을 쓰고, 각 point는 짧은 label과 핵심만 줄인 50자 이내의 구로 쓴다. '
+             '단 point는 혼자 읽어도 뜻이 통해야 한다(무엇이 무엇을 하는지). 낱말 한두 개나 단계 이름만 남기지 않는다. '
              '원문에 있는 낱말만 쓰고 뜻을 바꾸지 않으며, refs와 나머지 항목은 그대로 둔다. 같은 JSON 모양으로만 출력한다.')
 
 
