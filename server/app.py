@@ -25,6 +25,7 @@ import itertools
 import json
 import logging
 import mimetypes
+import re
 import os
 import secrets
 import threading
@@ -289,27 +290,38 @@ QUALITY_MIN_LEFT = 8       # 초. 남은 시간이 이보다 적으면 빈칸 �
 
 def run_quality(backend, result, deadline=None):
     """
-    빈칸과 O/X를 같은 모델이 한 번 더 읽고, 복습이 되지 않는 문제를 뺀다. 문제 수보다 질이 먼저라 지적된 것은 모두 뺀다.
+    빈칸, O/X, 정리, 서술형을 같은 모델이 한 번 더 읽고, 복습이 되지 않거나 원문과 어긋난 것을 뺀다. 호출 한 번에 모두 싣는다.
     빈칸: 정답이 하나로 정해지지 않거나 너무 일반적이거나 글에 그대로 드러나거나 끊긴 조각인 것.
     O/X: 맞고 틀림은 코드가 이미 확인했으므로 묻지 않고(모델에게 맡기니 정답이 맞는 O/X까지 뺐다), 끊긴 조각·어색하게 바뀐 말·사소한 내용만 본다.
+    정리 항목, 서술형: 코드는 낱말 단위로만 확인하므로 뜻이 어긋난 것, 그림 위치에 기댄 것을 모델이 본다.
+      모델이 지나치게 많이 지적하는 것을 막으려고 정리 항목은 전체의 4분의 1, 서술형은 3분의 1까지만 빼고(1개는 항상 가능), 서술형은 2개 밑으로, 정리는 항목 2개 밑으로 줄이지 않는다.
+      서술형은 채점 항목 하나만 빼면 이어 붙인 모범 답안에 남으므로 문제 단위로만 뺀다.
     못 하면 이미 확인을 통과한 결과를 그대로 쓴다. (결과, 뺀 이유 목록)
     """
     quiz = list(result.get('quiz', []))
     judges = list(result.get('judges', []))
-    if not quiz and not judges:
+    notes = list(result.get('notes', []))
+    essays = list(result.get('essays', []))
+    if not (quiz or judges or notes or essays):
         return result, []
     if deadline and time.monotonic() > deadline - QUALITY_MIN_LEFT:
         return result, []
     try:
-        flagged = _ask(backend, generator.build_quality_messages(quiz, judges), providers.REVIEW_SCHEMA, generator.parse_review)
+        flagged = _ask(backend, generator.build_quality_messages(quiz, judges, notes, essays), providers.REVIEW_SCHEMA, generator.parse_review)
     except Exception as error:      # 원문은 로그에 남기지 않는다
         log.error('문제 검수 실패: %s', type(error).__name__)
         return result, []
     drop = {}
     for item in flagged.get('flagged') or []:
         key = str(item.get('id', '')).strip().upper() if isinstance(item, dict) else ''
+        why = str(item.get('why', ''))[:80] if isinstance(item, dict) else ''
         if key[:1] in ('B', 'J') and key[1:].isdigit():
-            drop.setdefault((key[0], int(key[1:])), str(item.get('why', ''))[:80])
+            drop.setdefault((key[0], int(key[1:])), why)
+        elif key[:1] == 'Q' and key[1:].isdigit():
+            drop.setdefault(('Q', int(key[1:])), why)
+        elif key[:1] == 'N' and re.fullmatch(r'N\d+\.\d+', key):
+            a, b = key[1:].split('.')
+            drop.setdefault(('N', int(a), int(b)), why)
     reasons = []
 
     def keep(items, kind, name):
@@ -320,7 +332,32 @@ def run_quality(backend, result, deadline=None):
             else:
                 out.append(q)
         return out
-    return dict(result, quiz=keep(quiz, 'B', '빈칸'), judges=keep(judges, 'J', 'O/X')), reasons
+
+    # 서술형: 문제 단위로, 전체의 3분의 1까지(1개는 항상 가능)이고 2개 밑으로는 줄이지 않는다
+    wanted = [n for n in range(1, len(essays) + 1) if ('Q', n) in drop][:max(1, len(essays) // 3)]
+    if len(essays) - len(wanted) < min(2, len(essays)):
+        wanted = wanted[:max(0, len(essays) - 2)]
+    for n in wanted:
+        reasons.append(f'서술형 검수에서 뺌: {drop[("Q", n)]}')
+    kept_essays = [e for n, e in enumerate(essays, 1) if n not in wanted]
+
+    # 정리: 항목 단위로, 전체 항목의 4분의 1까지(1개는 항상 가능). 항목이 2개 밑이 되면 그 묶음은 두지 않는다
+    total = sum(len(b.get('points', [])) for b in notes)
+    budget = max(1, total // 4)
+    kept_notes = []
+    for i, block in enumerate(notes, 1):
+        points = []
+        for j, p in enumerate(block.get('points', []), 1):
+            if ('N', i, j) in drop and budget > 0:
+                budget -= 1
+                reasons.append(f'정리 검수에서 뺌: {drop[("N", i, j)]}')
+            else:
+                points.append(p)
+        if len(points) == len(block.get('points', [])):
+            kept_notes.append(block)
+        elif len(points) >= 2:
+            kept_notes.append(dict(block, points=points, kind=verify._kind(block.get('kind'), points)))
+    return dict(result, quiz=keep(quiz, 'B', '빈칸'), judges=keep(judges, 'J', 'O/X'), notes=kept_notes, essays=kept_essays), reasons
 
 
 ENRICH_MIN_SENTENCES = 6

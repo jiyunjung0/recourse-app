@@ -224,7 +224,7 @@ def build_review_messages(sentences, explains, essays):
     return [{'role': 'system', 'content': REVIEW_SYSTEM}, {'role': 'user', 'content': chr(10).join(lines)}]
 
 
-QUALITY_SYSTEM = """너는 시험 전에 복습 문제를 검수하는 교수다. 번호가 붙은 빈칸 문제(B1..)와 O/X 문제(J1..)를 받는다. 문제마다 학생이 보지 않는 근거 원문 문장이 함께 있다.
+QUALITY_SYSTEM = """너는 시험 전에 복습 자료를 검수하는 교수다. 번호가 붙은 빈칸 문제(B1..), O/X 문제(J1..), 정리 항목(N1.1..), 서술형 문제(Q1..) 중 있는 것만 받는다. 항목마다 학생이 보지 않는 근거 원문 문장이 함께 있다.
 문제 수가 줄어도 괜찮다. 시험 공부에 도움이 되지 않는 문제는 빼는 것이 낫다.
 빈칸 문제는 아래 경우에 지적한다.
 - 빈칸에 들어갈 말이 하나로 정해지지 않아 다른 말도 똑같이 맞다
@@ -237,18 +237,33 @@ O/X 문제는 정답(O인지 X인지)이 맞는지는 이미 확인했으니 따
 - 진술이 끊긴 조각이거나 앞뒤 글 없이는 무엇을 말하는지 알 수 없다(이것, 위 그림, 다음 같은 말에 기댄다)
 - 말이 어색하게 바뀌어 문장 모양만 보고도 틀린 진술인 줄 안다
 - 자료의 핵심과 상관없는 사소한 내용(예시 속 숫자, 날짜, 출처, 실험 설정의 이름과 숫자)을 묻는다
+정리 항목(N번호.번호)은 학생이 읽는 한 줄 정리다. 아래 경우에만 지적한다.
+- 근거 원문과 뜻이 다르다(원문에 없는 내용을 더했다, 부정·방향·조건이 바뀌었다, 서로 관계없는 두 문장을 엮었다)
+- 그림이나 화면의 위치(첫 번째 화면, 위 그림, 2nd screen)에 기대어 혼자 읽으면 무슨 말인지 알 수 없다
+- 끊긴 조각이라 무엇을 말하는지 알 수 없다
+서술형 문제(Q번호)는 질문, 채점 항목, 모범 답안과 근거 원문을 함께 받는다. 아래 경우에만 지적한다.
+- 모범 답안이나 채점 항목이 근거 원문과 뜻이 다르거나 원문에 없는 내용을 말한다
+- 모범 답안이 질문과 전혀 다른 내용이다(문장을 나열했거나 투박한 것은 지적하지 않는다)
+- 질문이 정의 한 문장으로 답이 끝나거나, 그림이나 화면의 위치에 기대어 혼자서는 무슨 말인지 알 수 없다
+정리와 서술형은 확실히 잘못된 것만 지적한다. 애매하면 지적하지 않는다. 표현이 다소 투박한 것은 지적하지 않는다.
 가장 심한 것부터 id와 이유(한 줄)를 낸다. 모두 괜찮으면 빈 목록을 낸다.
 설명 없이 아래 모양의 JSON만 출력한다.
-{"flagged": [{"id": "B1", "why": "..."}]}"""
+{"flagged": [{"id": "B1", "why": "..."}, {"id": "N2.3", "why": "..."}, {"id": "Q1", "why": "..."}]}"""
 
 
-def build_quality_messages(quiz, judges=()):
-    lines = ['<빈칸>']
-    for i, q in enumerate(quiz, 1):
-        lines.append(f'B{i}. {q["text"]}')
-        lines.append(f'    정답: {q["answer"]}')
-        lines.append(f'    근거 원문: {q["sentence"]}')
-    lines.append('</빈칸>')
+def _source_line(sources, limit=220):
+    return ' / '.join(sources)[:limit]
+
+
+def build_quality_messages(quiz, judges=(), notes=(), essays=()):
+    lines = []
+    if quiz:
+        lines.append('<빈칸>')
+        for i, q in enumerate(quiz, 1):
+            lines.append(f'B{i}. {q["text"]}')
+            lines.append(f'    정답: {q["answer"]}')
+            lines.append(f'    근거 원문: {q["sentence"]}')
+        lines.append('</빈칸>')
     if judges:
         lines.append('<OX>')
         for i, j in enumerate(judges, 1):
@@ -256,6 +271,25 @@ def build_quality_messages(quiz, judges=()):
             lines.append(f'    정답: {"O" if j["truth"] else "X"}')
             lines.append(f'    근거 원문: {j["sentence"]}')
         lines.append('</OX>')
+    # 원문 문장을 그대로 쓴 정리 항목(verbatim)은 원문과 같으므로 보내지 않는다
+    checked = [(i, j, p) for i, block in enumerate(notes, 1) for j, p in enumerate(block.get('points', []), 1) if not p.get('verbatim')]
+    if checked:
+        lines.append('<정리>')
+        for i, j, p in checked:
+            lines.append(f'N{i}.{j}. ' + (f'[{p["label"]}] ' if p.get('label') else '') + p['text'])
+            lines.append(f'    근거 원문: {_source_line(p.get("sources", []))}')
+        lines.append('</정리>')
+    if essays:
+        lines.append('<서술형>')
+        for i, e in enumerate(essays, 1):
+            lines.append(f'Q{i}. {e["question"]}')
+            for item in e.get('items', []):
+                lines.append(f'    채점 항목: {item["text"]}')
+            if e.get('answer'):
+                lines.append(f'    모범 답안: {e["answer"]["text"]}')
+            sources = list(dict.fromkeys(s for item in e.get('items', []) for s in item.get('sources', [])))
+            lines.append(f'    근거 원문: {_source_line(sources, 500)}')
+        lines.append('</서술형>')
     return [{'role': 'system', 'content': QUALITY_SYSTEM}, {'role': 'user', 'content': chr(10).join(lines)}]
 
 

@@ -2026,6 +2026,69 @@ class QualityReviewTests(unittest.TestCase):
             self.assertFalse(verify.claim_like(text), text)
 
 
+class NotesEssaysReviewTest(unittest.TestCase):
+    """같은 검수 호출에 정리 항목과 서술형도 실어, 원문과 어긋난 것만 (상한 안에서) 뺀다"""
+    def result(self, n_notes=2, n_points=4, n_essays=3):
+        point = lambda i, j: {'label': f'용어{i}{j}', 'text': f'정리 {i}-{j} 내용', 'sources': [f'원문 {i}-{j}.']}
+        notes = [{'title': f'묶음{i}', 'kind': 'list', 'points': [point(i, j) for j in range(1, n_points + 1)]} for i in range(1, n_notes + 1)]
+        essays = [{'type': 'explain', 'question': f'질문 {i}', 'items': [{'text': f'항목 {i}', 'sources': [f'원문 {i}.']}], 'answer': {'text': f'답 {i}', 'sources': []}} for i in range(1, n_essays + 1)]
+        return {'quiz': [], 'judges': [], 'notes': notes, 'essays': essays}
+
+    def run_with(self, reply, result=None):
+        class Scripted:
+            name = 'scripted'
+            schema_aware = True
+
+            def __init__(self):
+                self.seen = []
+
+            def complete(self, messages, schema=None):
+                self.seen.append(messages[1]['content'])
+                return reply
+        model = Scripted()
+        out, reasons = server_app.run_quality(model, result or self.result())
+        return out, reasons, model
+
+    def test_a_flagged_note_point_and_essay_are_removed(self):
+        out, reasons, _ = self.run_with('{"flagged": [{"id": "N1.2", "why": "원문과 다름"}, {"id": "Q2", "why": "답이 없음"}]}')
+        self.assertEqual([p['text'] for p in out['notes'][0]['points']], ['정리 1-1 내용', '정리 1-3 내용', '정리 1-4 내용'])
+        self.assertEqual(len(out['notes'][1]['points']), 4)
+        self.assertEqual([e['question'] for e in out['essays']], ['질문 1', '질문 3'])
+        self.assertEqual(len(reasons), 2)
+
+    def test_the_number_removed_is_capped(self):
+        flagged = ', '.join('{"id": "N1.%d", "why": "x"}' % j for j in range(1, 5)) + ', ' + ', '.join('{"id": "Q%d", "why": "x"}' % i for i in range(1, 4))
+        out, _, _ = self.run_with('{"flagged": [%s]}' % flagged)
+        self.assertEqual(sum(len(b['points']) for b in out['notes']), 8 - 2)        # 전체 8개의 4분의 1 = 2개까지
+        self.assertEqual(len(out['essays']), 2)                                      # 3개 중 1개까지, 2개 밑으로는 줄이지 않는다
+
+    def test_a_note_that_would_be_left_with_one_point_goes_away_and_the_frame_is_rechecked(self):
+        out, _, _ = self.run_with('{"flagged": [{"id": "N1.1", "why": "x"}]}', self.result(n_notes=2, n_points=2))        # 전체 4개 중 1개 → 묶음1은 항목이 1개 남아 없어진다
+        self.assertEqual([b['title'] for b in out['notes']], ['묶음2'])
+        compare = self.result(n_notes=1, n_points=3)
+        compare['notes'][0]['kind'] = 'compare'
+        out, _, _ = self.run_with('{"flagged": [{"id": "N1.1", "why": "x"}]}', compare)
+        self.assertEqual(len(out['notes'][0]['points']), 2)
+        self.assertEqual(out['notes'][0]['kind'], 'compare')
+
+    def test_the_prompt_carries_notes_and_essays_with_sources_and_skips_verbatim_points(self):
+        result = self.result(n_notes=1, n_points=3, n_essays=1)
+        result['notes'][0]['points'][1]['verbatim'] = True
+        _, _, model = self.run_with('{"flagged": []}', result)
+        text = model.seen[0]
+        for part in ('N1.1. [용어11] 정리 1-1 내용', '근거 원문: 원문 1-1.', 'N1.3.', 'Q1. 질문 1', '채점 항목: 항목 1', '모범 답안: 답 1'):
+            self.assertIn(part, text)
+        self.assertNotIn('N1.2.', text)
+
+    def test_only_one_call_is_made(self):
+        _, _, model = self.run_with('{"flagged": []}')
+        self.assertEqual(len(model.seen), 1)
+
+    def test_bad_ids_change_nothing(self):
+        out, reasons, _ = self.run_with('{"flagged": [{"id": "N9.9", "why": "x"}, {"id": "Q99", "why": "x"}, {"id": "N1", "why": "x"}]}')
+        self.assertEqual((len(out['notes']), len(out['essays']), reasons), (2, 3, []))
+
+
 class ClaudeKeyFromEnvDictTests(unittest.TestCase):
     def test_key_passed_in_an_env_dict_reaches_the_client(self):
         import os
