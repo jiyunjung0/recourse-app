@@ -712,7 +712,7 @@
 
         var head = el('div', 'cc-head');
         var name = el('div', 'cc-name');
-        name.appendChild(el('h2', '', inDetail ? e.subject : courseTitle(e)));
+        name.appendChild(el('h2', '', e.subject));
         if (e.sample) name.appendChild(el('span', 'cc-tag', '샘플'));
         head.appendChild(name);
         head.appendChild(el('span', 'cc-dday', st.examIn > 0 ? 'D-' + st.examIn : (st.examIn === 0 ? 'D-DAY' : '종료')));
