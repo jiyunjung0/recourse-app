@@ -1992,6 +1992,38 @@ class PdfJunkTest(unittest.TestCase):
         self.assertIsNotNone(item)
 
 
+class SlideCleanupTest(unittest.TestCase):
+    """실제 영어 강의 슬라이드 PDF(78쪽)에서 본 문제: 제목이 항목 뒤에 붙고, 애니메이션으로 같은 항목이 여러 쪽에 되풀이되고, 인용 번호가 섞인다."""
+    DECK = '\n'.join([
+        '[4쪽]', '• Noisy retrieval can negatively affect LLM performance[1,2]', 'Motivation: Noisy-robust RAG',
+        '[5쪽]', '• Noisy retrieval can negatively affect LLM performance[1,2]', '• Goal: Retrieval-robust LLMs', 'Motivation: Noisy-robust RAG',
+        '[6쪽]', '• Q. How to promote self-reflection? A. Introducing special tokens', 'Self-RAG: Special Tokens',
+        '[7쪽]', '• How to train? Existing RL algorithms such as PPO and GRPO', 'Search-R1', 'Removing from loss calculation', 'Only update for here!',
+        '[8쪽]', '• Step 4. Model fine-tuning with augmented corpus', 'Search-R1',
+        '[9쪽]', 'Question?',
+    ])
+
+    def test_titles_move_to_the_front_and_repeats_and_figure_words_go(self):
+        got = verify.split_sentences(self.DECK)
+        self.assertEqual(got[0], 'Motivation: Noisy-robust RAG')
+        self.assertEqual(sum('Noisy retrieval' in s for s in got), 1)
+        self.assertIn('Noisy retrieval can negatively affect LLM performance', got)      # 인용 번호는 뗀다
+        self.assertIn('Q: How to promote self-reflection? A: Introducing special tokens', got)      # 강의의 질문과 답은 한 문장
+        self.assertIn('Step 4: Model fine-tuning with augmented corpus', got)
+        for junk in ('Removing from loss calculation', 'Only update for here!', 'Question?'):
+            self.assertNotIn(junk, got)
+
+    def test_ordinary_text_is_not_reordered(self):
+        text = '[1쪽]\nGradient Descent\n• The step size controls how far each update moves.\n• A large step can overshoot the minimum.'
+        self.assertEqual(verify.reorder_slides(text), text)
+
+    def test_formula_guide_needs_real_formulas(self):
+        concept = verify.split_sentences(self.DECK)
+        self.assertNotIn('이공계 자료', generator.build_messages(concept, 'formula', 'LLM')[0]['content'])
+        math = verify.split_sentences('The update rule is w ← w − η∇L for each step.\nThe loss decreases when η < 2/h holds for the curvature h.')
+        self.assertIn('이공계 자료', generator.build_messages(math, 'formula', '기계학습')[0]['content'])
+
+
 
 REPAIR_TEXT = '\n'.join([
     '한계효용은 어떤 재화를 한 단위 더 소비할 때 추가로 얻는 만족의 크기이다.',

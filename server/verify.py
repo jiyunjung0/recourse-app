@@ -61,10 +61,10 @@ _FRAGMENT_META = re.compile('|'.join([
     r'\b(department|school|college|faculty|institute)\s+of\b', r'\buniversity\b', r'\bcollege\b', '대학교', '학과', '대학원',
     r'^\s*(lecture|chapter|week|session|unit|slide|page|part)\s*\d+\s*[:.]?\s*$',
     r'^\s*(spring|fall|winter|summer)\s*,?\s*20\d\d', r'20\d\d\s*(학년도|년)?\s*[12]\s*학기',
-    r'\bthank\s+you\b', r'^\s*questions\s*\??\s*$',
+    r'\bthank\s+you\b', r'^\s*questions?\s*\??\s*$',
     r'^\s*(agenda|outline|references?|contents|table\s+of\s+contents|summary)\s*$', r'^\s*(목차|참고\s*문헌|질문|감사합니다)\s*$',
 ]), re.I)
-_SLIDE_WORD = re.compile(r'^\s*(questions\s*\??|thank\s+you\s*[!.]?|agenda|outline|references?|contents|summary|목차|참고\s*문헌|질문|감사합니다)\s*$', re.I)
+_SLIDE_WORD = re.compile(r'^\s*(questions?\s*\??|thank\s+you\s*[!.]?|agenda|outline|references?|contents|summary|목차|참고\s*문헌|질문|감사합니다)\s*$', re.I)
 # 슬라이드 아래의 참고문헌 줄: "70 [1] Wettig et al., ... ICML 2024", "[1] Shazeer et al., ... arXiv:17.01" (웹앱 headlines.js의 REFERENCE와 같은 규칙)
 _REFERENCE = re.compile(r"(?:^|\s)\d{1,3}\s+\[\d{1,2}\]\s+[A-Z][\w.'-]+(?:\s+et\s+al\.?|,|\s+and\s)|\[\d{1,2}\]\s+[A-Z][\w.'-]+\s+et\s+al\b|^\s*\[\d{1,2}\]\s+[A-Z][\w.'-]+,|\barXiv\s*:?\s*\d{2}\.\d{2}")
 _COURSE_CODE = re.compile(r'\b[A-Z]{2,5}[\s-]?\d{3,4}\b')
@@ -160,8 +160,9 @@ def is_restated(part, previous):
 
 
 class SentenceList(list):
-    """문장 목록. PDF의 쪽 구분이 있었으면 문장마다 몇 쪽인지(pages, 모르면 0)를 함께 가진다."""
+    """문장 목록. PDF의 쪽 구분이 있었으면 문장마다 몇 쪽인지(pages, 모르면 0)를 함께 가진다. formulas는 문장에서 뺀 식 줄의 수."""
     pages = None
+    formulas = None
 
 
 def _word_length(text):
@@ -258,19 +259,79 @@ def _join_by_score(line):
         return line
 
 
+# 슬라이드 본문의 인용 번호("LLM performance[1,2]", "Self-RAG[1]"). 문제와 정리에 그대로 옮겨지면 읽기 어렵다
+_CITATION = re.compile(r'(?<=[A-Za-z0-9)])\[\d{1,3}(?:\s*[,–-]\s*\d{1,3})*\]')
+# "Step 4. Model fine-tuning"이 마침표에서 둘로 쪼개지지 않게 한다
+_STEP_DOT = re.compile(r'\b((?:Step|Phase|Stage|Ablation)\s*#?\d{1,2})\.\s+', re.I)
+# 앞의 Q./A./Remark. 표시도 마침표에서 쪼개지면 "Motivation." 같은 낱말 하나가 남는다
+_LEAD_LABEL = re.compile(r'^(\s*(?:[•·▪‒–—−-]\s*)?)(Q|A|Remark|Motivation|Note|Idea)\.\s+')
+_BULLET_LINE = re.compile(r'^\s*(?:[•·▪▫■□●○◦◆◇▶▷►✓✔※➢➔➤➜‒–—−]|\d{1,2}[.)]\s)')
+
+
+def _trailing_title(lines):
+    """쪽의 줄에서 (마지막 글머리표 항목 뒤에 붙은 제목의 위치, 제목 뒤에 남은 짧은 줄의 위치들). 없으면 (None, [])."""
+    last = max((i for i, line in enumerate(lines) if _BULLET_LINE.match(line)), default=None)
+    if last is None:
+        return None, []
+    k = last + 1
+    while k < len(lines) and re.match(r'\s*[a-z(]', lines[k]):      # 앞 항목에 이어지는 줄("or (2) Top-K …")
+        k += 1
+    if k >= len(lines):
+        return None, []
+    head = lines[k].strip()
+    if len(head) > 60 or _TERMINATED.search(head) or not re.match(r'[A-Z0-9가-힣]', head):
+        return None, []
+    return k, [i for i in range(k + 1, len(lines)) if len(lines[i].strip()) <= 40 and not lines[i].strip().endswith('.')]
+
+
+def reorder_slides(text):
+    """
+    PDF에서 꺼낸 슬라이드 글은 쪽의 제목이 글머리표 항목 뒤에 붙어 나오는 경우가 있다("…항목 / Motivation: Noisy-robust RAG").
+    그러면 AI가 항목을 엉뚱한 제목과 묶으므로 제목을 쪽의 맨 앞으로 옮기고, 제목 뒤에 남은 짧은 줄(그림 속 글자 조각)은 뺀다.
+    이런 쪽이 세 쪽 이상이고 같은 제목이 두 쪽 이상에 나올 때만 바꾼다(다른 자료는 그대로 둔다).
+    """
+    pages, current = [], None
+    for line in str(text or '').split('\n'):
+        if _PAGE_MARK.match(line.strip()):
+            current = [line, []]
+            pages.append(current)
+        elif current is not None:
+            current[1].append(line)
+        else:
+            pages.append([None, [line]])
+    found = []
+    for _, body in pages:
+        lines = [l for l in body if l.strip()]
+        found.append((_trailing_title(lines), lines))
+    titles = [lines[k].strip() for (k, _), lines in found if k is not None]
+    if len(titles) < 3 or len(set(titles)) == len(titles):
+        return str(text or '')
+    out = []
+    for (mark, _), ((k, extra), lines) in zip(pages, found):
+        if mark is not None:
+            out.append(mark)
+        if k is None:
+            out += lines
+            continue
+        out.append(lines[k])
+        out += [l for i, l in enumerate(lines) if i != k and i not in extra]
+    return '\n'.join(out)
+
+
 def split_sentences(text):
     """
     문장 나누기. 웹앱(public/headlines.js)의 sentences와 같은 규칙이다. 수식과 머리말·꼬리말 줄은 뺀다.
     "[3쪽]" 줄이 있으면 문장마다 쪽 번호를 .pages에 남긴다 (AI에게 슬라이드의 쪽 구분을 알려 주려는 것).
     """
-    out, pages, page, title = SentenceList(), [], 0, False
+    out, pages, page, title, seen = SentenceList(), [], 0, False, set()
     squeezed = _word_length(str(text or '')) >= 6      # 글 전체가 띄어쓰기가 빠진 PDF인가
     # 줄마다 종류를 먼저 정한다: 쪽 구분, 수식·머리말(뺄 줄), 글. 수식 줄 바로 앞뒤의 글은 문장 조각일 수 있다
     entries = []
-    for line in str(text or '').split('\n'):
+    for line in reorder_slides(text).split('\n'):
         if not line.strip():
             continue
-        line = mend_splits(respace(line, squeezed))
+        line = _STEP_DOT.sub(r'\1: ', _CITATION.sub('', mend_splits(respace(line, squeezed)))).replace('v.s. ', 'vs ')
+        line = re.sub(r'\?\s+A\.\s+', '? A: ', _LEAD_LABEL.sub(r'\1\2: ', line))      # 강의의 "Q. …? A. …"는 질문과 답을 한 문장으로 둔다
         mark = _PAGE_MARK.match(line.strip())
         entries.append(('mark', int(mark.group(1))) if mark else (('noise' if is_noise(line) else 'text'), line))
     for k, (kind, line) in enumerate(entries):
@@ -283,7 +344,7 @@ def split_sentences(text):
         # 다음 줄이 식이거나, 앞 문장에 이어지는 말(for, and, where…)로 시작하면 이 줄은 뒤가 잘린 문장이다
         before = k + 1 < len(entries) and (entries[k + 1][0] == 'noise' or (
             entries[k + 1][0] == 'text' and bool(_CONT_START.match(_BULLET.sub('', entries[k + 1][1]).strip()))))
-        parts = re.sub(r'([.!?。])\s+', r'\1\n', line).split('\n')
+        parts = re.sub(r'([.!?。])\s+(?!A: )', r'\1\n', line).split('\n')
         for n, part in enumerate(parts):
             part = _LIST_NUMBER.sub('', _BULLET.sub('', part))
             part = _strip_broken(re.sub(r'\s+', ' ', part).strip()).strip()
@@ -291,10 +352,15 @@ def split_sentences(text):
             if (len(part) >= 8 or (title and len(part) >= 3 and re.search(r'[A-Za-z가-힣]', part))) and not is_noise(part):
                 if is_broken(part, after and n == 0, before and n == len(parts) - 1, title) or is_restated(part, out) or is_admin(part):
                     continue
+                # 슬라이드 애니메이션으로 앞 쪽의 항목이 다음 쪽에 되풀이된 줄은 한 번만 둔다 (여러 번 나오면 핵심처럼 보여 문제가 몰린다)
+                if _plain(part) in seen:
+                    continue
+                seen.add(_plain(part))
                 out.append(part)
                 pages.append(page)
                 title = False
     out.pages = pages if any(pages) else None
+    out.formulas = sum(1 for kind, line in entries if kind == 'noise' and looks_like_formula(line))      # 문장에서 뺀 식 줄의 수
     return out
 
 
@@ -864,6 +930,7 @@ def subset(sentences, indexes):
     out = SentenceList(sentences[i] for i in indexes)
     pages = getattr(sentences, 'pages', None)
     out.pages = [pages[i] for i in indexes] if pages else None
+    out.formulas = getattr(sentences, 'formulas', None)
     return out
 
 

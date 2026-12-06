@@ -19,10 +19,10 @@
         '\\b(department|school|college|faculty|institute)\\s+of\\b', '\\buniversity\\b', '\\bcollege\\b', '대학교', '학과', '대학원',
         '^\\s*(lecture|chapter|week|session|unit|slide|page|part)\\s*\\d+\\s*[:.]?\\s*$',
         '^\\s*(spring|fall|winter|summer)\\s*,?\\s*20\\d\\d', '20\\d\\d\\s*(학년도|년)?\\s*[12]\\s*학기',
-        '\\bthank\\s+you\\b', '^\\s*questions\\s*\\??\\s*$',
+        '\\bthank\\s+you\\b', '^\\s*questions?\\s*\\??\\s*$',
         '^\\s*(agenda|outline|references?|contents|table\\s+of\\s+contents|summary)\\s*$', '^\\s*(목차|참고\\s*문헌|질문|감사합니다)\\s*$'
     ].join('|'), 'i');
-    var SLIDE_WORD = /^\s*(questions\s*\??|thank\s+you\s*[!.]?|agenda|outline|references?|contents|summary|목차|참고\s*문헌|질문|감사합니다)\s*$/i;
+    var SLIDE_WORD = /^\s*(questions?\s*\??|thank\s+you\s*[!.]?|agenda|outline|references?|contents|summary|목차|참고\s*문헌|질문|감사합니다)\s*$/i;
     var COURSE_CODE = /\b[A-Z]{2,5}[\s-]?\d{3,4}\b/;
 
     // 슬라이드 아래의 참고문헌 줄: "70 [1] Wettig et al., ... ICML 2024", "[1] Shazeer et al., ... arXiv:17.01". 서버 verify.py의 _REFERENCE와 같은 규칙이다
