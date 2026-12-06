@@ -2769,7 +2769,7 @@
         var to = Math.max(from, Math.min(n, parseInt($('pdfTo').value, 10) || from));
         $('pdfFrom').value = from;
         $('pdfTo').value = to;
-        var text = PdfImport.textOf($('pdfGlue').checked ? pdf.glued : pdf.pages, from, to, pdf.vision);
+        var text = PdfImport.textOf(pdf.pages, from, to, pdf.vision);
         if (!text) { $('pdfStatus').textContent = '선택한 쪽에는 글자가 없습니다.'; return; }
         textArea.value = text;
         inserted = textArea.value;
@@ -2787,7 +2787,9 @@
      고를 수 있게 한다. 누를 때만 선택한 쪽의 그림을 보낸다. 옮긴 글은 "그림:", "수식:" 같은 머리말을 붙여 입력칸에 넣는다.
     */
     var seeBusy = false, seeStop = false;
-    function seeAvailable() { return !!(serverState && serverState.backend === 'ai' && serverState.services.indexOf('Anthropic') >= 0); }
+    // 그림·수식을 AI로 읽는 선택 기능은 화면에서 뺐다(자료 읽기는 알아서 처리한다). 코드는 남겨 두었고 켜려면 SEE_PAGES를 true로 바꾼다
+    var SEE_PAGES = false;
+    function seeAvailable() { return SEE_PAGES && !!(serverState && serverState.backend === 'ai' && serverState.services.indexOf('Anthropic') >= 0); }
     function seeRange() {
         var n = pdf.pages.length;
         var from = Math.max(1, Math.min(n, parseInt($('pdfFrom').value, 10) || 1));
@@ -2897,10 +2899,6 @@
         });
     });
     $('pdfApply').addEventListener('click', function () { if (mayReplace()) applyRange(); });
-    $('pdfGlue').addEventListener('change', function () {
-        if (mayReplace()) applyRange();
-        else $('pdfGlue').checked = !$('pdfGlue').checked;
-    });
 
     function mayReplace() {
         return !textArea.value.trim() || textArea.value === inserted || confirm('입력칸의 내용을 PDF에서 뽑은 글로 바꿉니다. 진행하시겠습니까?');
@@ -2917,8 +2915,6 @@
         $('pdfSeeStatus').textContent = '';
         $('pdfSeeExtra').value = '';
         $('pdfRange').hidden = true;
-        $('pdfGlueRow').hidden = true;
-        $('pdfGlue').checked = false;
         $('pdfPick').classList.add('busy');
         $('pdfStatus').textContent = 'PDF를 여는 중입니다...';
         PdfImport.read(file, function (n, total) { $('pdfStatus').textContent = '글자를 읽는 중입니다 (' + n + ' / ' + total + '쪽)'; })
@@ -2930,7 +2926,6 @@
                 $('pdfTo').value = range.to;
                 $('pdfFrom').max = $('pdfTo').max = result.pages.length;
                 $('pdfRange').hidden = result.pages.length < 2;
-                $('pdfGlueRow').hidden = false;
                 inserted = textArea.value;
                 applyRange();
                 if (!$('aSubject').value.trim()) {
@@ -2959,7 +2954,6 @@
         $('pdfSeeStatus').textContent = '';
         inserted = '';
         $('pdfRange').hidden = true;
-        $('pdfGlueRow').hidden = true;
         $('pdfPickText').textContent = 'PDF 파일 고르기';
         $('pdfStatus').textContent = PDF_HINT;
         updateCount();

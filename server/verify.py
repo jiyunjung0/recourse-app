@@ -198,6 +198,64 @@ def respace(line, whole=False):
         return line
 
 
+_HANGUL = re.compile(r'[가-힣]')
+
+
+def mend_splits(line):
+    """
+    PDF에서 줄이 낱말 중간에서 바뀌면 "안타깝 게"처럼 한 낱말이 띄어져 나온다. 형태소 분석기가 붙여 쓰라고 한 곳 중에서,
+    뒤 조각이 한두 글자이고 "하다" 꼴이 아닌 곳만 붙인다(제대로 띄어 쓴 글은 건드리지 않는다). 띄어 쓰기를 더하지는 않는다.
+    """
+    if ' ' not in line or len(_HANGUL.findall(line)) < 8:
+        return line
+    try:
+        fixed = nlp.kiwi().space(line)
+    except Exception:
+        return line
+    after, index = set(), 0
+    for ch in fixed:
+        if ch == ' ':
+            after.add(index - 1)
+        else:
+            index += 1
+    out, index = [], 0
+    for k, ch in enumerate(line):
+        if ch != ' ':
+            out.append(ch)
+            index += 1
+            continue
+        right = re.match(r'[가-힣]*', line[k + 1:]).group(0)
+        if index - 1 not in after and k > 0 and _HANGUL.match(line[k - 1]) and 1 <= len(right) <= 2 and right[0] not in '하한할해':
+            continue
+        out.append(ch)
+    return _join_by_score(''.join(out))
+
+
+_SHORT_AFTER_SPACE = re.compile(r'(?<=[가-힣]) (?=[가-힣]{1,2}(?![가-힣]))')
+
+
+def _join_by_score(line):
+    """
+    위 규칙이 놓친 곳("있다 는", "때마 다")은 형태소 분석 점수로 정한다. 그 띄어쓰기를 지웠을 때 점수가 크게(8 넘게) 오르는 곳만 붙인다.
+    제대로 띄어 쓴 곳("할 수", "것 같다")은 점수가 거의 변하지 않아 그대로 남는다.
+    """
+    try:
+        kiwi = nlp.kiwi()
+        score = lambda text: kiwi.analyze(text, top_n=1)[0][1]
+        spots = [m.start() for m in _SHORT_AFTER_SPACE.finditer(line)][:12]
+        base = score(line)
+        removed = 0
+        for at in spots:
+            at -= removed
+            trial = line[:at] + line[at + 1:]
+            gain = score(trial) - base
+            if gain >= 8:
+                line, base, removed = trial, score(trial), removed + 1
+        return line
+    except Exception:
+        return line
+
+
 def split_sentences(text):
     """
     문장 나누기. 웹앱(public/headlines.js)의 sentences와 같은 규칙이다. 수식과 머리말·꼬리말 줄은 뺀다.
@@ -210,7 +268,7 @@ def split_sentences(text):
     for line in str(text or '').split('\n'):
         if not line.strip():
             continue
-        line = respace(line, squeezed)
+        line = mend_splits(respace(line, squeezed))
         mark = _PAGE_MARK.match(line.strip())
         entries.append(('mark', int(mark.group(1))) if mark else (('noise' if is_noise(line) else 'text'), line))
     for k, (kind, line) in enumerate(entries):

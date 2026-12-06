@@ -1851,6 +1851,12 @@ class ComposedAnswerAndCodeJudgeTests(unittest.TestCase):
         self.assertTrue(verify.is_admin('과제 제출은 금요일까지입니다.'))
         self.assertFalse(verify.is_admin('천성적으로 훈련을 통해 참 행동을 배운다.'))
 
+    def test_words_cut_at_line_ends_are_mended_but_normal_spacing_stays(self):
+        self.assertEqual(verify.mend_splits('정말 안타깝 게 생각한다.'), '정말 안타깝게 생각한다.')
+        self.assertEqual(verify.mend_splits('내가 이것을 발언할 때마 다 내가 마음 속에 품을 때마다 필연적으로 참이라는 결론에 이르게 된다.'), '내가 이것을 발언할 때마다 내가 마음 속에 품을 때마다 필연적으로 참이라는 결론에 이르게 된다.')
+        for normal in ('나는 할 수 있다고 생각한다.', '신체(물리적 현상)와 마음(정신적 현상)의 관계는 무엇인가.', '간격을 두고 여러 번 복습하는 분산학습은 오래 기억하게 한다.'):
+            self.assertEqual(verify.mend_splits(normal), normal)
+
     def test_korean_flip_keeps_grammar_and_skips_comparisons(self):
         self.assertEqual(verify._flipped('기억이 얼마나 줄어드는지를 조사했다.'), ['기억이 얼마나 늘어나는지를 조사했다.'])      # '늘어드는'이 되면 안 된다
         self.assertEqual(verify._flipped('시험 직전에 잠을 줄이고 외우는 것보다 충분히 자는 것이 유리하다.'), [])      # 비교하는 문장은 한 곳만 뒤집으면 틀렸는지 알 수 없다
