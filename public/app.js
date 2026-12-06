@@ -690,6 +690,7 @@
     }
 
     function taskText(it, item) {
+        if (it.e.pending) return '문제를 만든 뒤 복습합니다';
         var p = sessionPlan(it.e, it.st.items, item, it.quiz);
         if (p.steps[0] === 'read') return readingLabel(it) + ' 읽기';
         return questionLabel(p.questions) + ' → 틀린 부분만 다시 보고 다시 풀기';
@@ -743,8 +744,10 @@
         task.appendChild(el('strong', '', title));
         task.appendChild(el('p', '', body));
         card.appendChild(task);
-        // AI 없이 규칙으로만 만든 단원은 문제가 어색할 수 있다. 사용자가 그것을 알 수 있게 한다
-        if (inDetail && e.mode !== 'ai' && !e.sample) card.appendChild(el('p', 'note rule-note', 'AI로 만든 자료가 없는 단원입니다. 문제와 읽을거리가 나오지 않으니, 지우고 AI 서버에서 다시 올려 주세요.'));
+        if (e.pending) {
+            card.appendChild(el('p', 'note rule-note', '문제와 정리는 아직 만들지 못했습니다. 복습 일정은 먼저 잡아 두었습니다.'));
+            card.appendChild(button('btn block', '문제 만들기', function () { makeLater(e.token, false); }));
+        } else if (inDetail && e.mode !== 'ai' && !e.sample) card.appendChild(el('p', 'note rule-note', 'AI로 만든 자료가 없는 단원입니다. 문제와 읽을거리가 나오지 않으니, 지우고 AI 서버에서 다시 올려 주세요.'));
 
         // 만든 직후처럼 아직 복습한 적이 없고 복습일이 오지 않았으면, 바로 풀어 볼 수 있는 버튼을 둔다
         var firstTry = st.kind === 'waiting' && !e.sessions && it.quiz.length > 0;
@@ -758,7 +761,7 @@
         }
         if (!inDetail) {
             if (canAddUnit(it)) links.appendChild(button('text-btn', '+ 단원 추가', function () { openAddUnit(e.token); }));
-            if ((st.kind === 'waiting' && (!firstTry || it.notes.length)) || st.kind === 'done_today') links.appendChild(button('text-btn', it.notes.length ? '복습 정리 보기' : '읽을거리 보기', function () { startPreview(e.token); }));
+            if (!e.pending && ((st.kind === 'waiting' && (!firstTry || it.notes.length)) || st.kind === 'done_today')) links.appendChild(button('text-btn', it.notes.length ? '복습 정리 보기' : '읽을거리 보기', function () { startPreview(e.token); }));
             links.appendChild(button('text-btn more', '일정·자료 보기', function () { openCourse(e.token); }));
         }
         if (links.childNodes.length) card.appendChild(links);
@@ -1754,6 +1757,7 @@
     function startSession(token) {
         var e = findEntry(token);
         if (!e) return;
+        if (e.pending) return makeLater(token, true);
         var st = Course.stateOf(e.plan, e.exam_date, today);
         if (!st.current) return render();
         loadItems();      // 오늘 복습할 단원 수에 맞춰 문제 수를 정한다
@@ -3116,6 +3120,37 @@
         return out;
     }
     // generateParts의 결과(부분마다 하나)를 applyResult가 받는 모양 하나로 합친다
+    // 만들지 못해 일정만 잡아 둔 단원의 문제를 지금 만든다. 다 만들면 이어서 복습을 시작할 수 있다
+    var makingLater = false;
+    function makeLater(token, thenStart) {
+        var e = findEntry(token);
+        if (!e || makingLater) return;
+        makingLater = true;
+        var code = '';
+        try { code = localStorage.getItem(CODE_KEY) || ''; } catch (x) { /* 무시 */ }
+        var parts = Course.splitParts(e.material).filter(function (p) { return p.length >= 20 && Headlines.sentences(p).length; });
+        function end(text) { makingLater = false; notice(text); render(); }
+        notice('문제를 만들고 있습니다. 1분쯤 걸릴 수 있습니다.');
+        render();
+        serverReady.then(function (state) { return state || connect(); }).then(function (state) {
+            if (state && state.needsCode && !code) return { stop: '서버를 쓰려면 접근 코드가 필요합니다. 새 단원을 넣을 때 코드를 한 번 입력해 주세요.' };
+            return generateParts(state, code, e.subject, e.type, parts, function (label) { notice(label); });
+        }).then(function (done) {
+            var merged = done.stop ? { reason: done.stop } : mergeResults(done.results);
+            var fresh = findEntry(token);
+            if (!fresh) return end('');
+            if (!merged.data) return end((merged.reason || '문제를 만들지 못했습니다') + '. 잠시 뒤 다시 눌러 주세요.');
+            applyResult(fresh, merged);
+            delete fresh.pending;
+            freezeEnglishQuiz(fresh);
+            save(fresh);
+            makingLater = false;
+            notice('문제를 만들었습니다.');
+            render();
+            if (thenStart) startSession(token);
+        }).catch(function () { end('문제를 만드는 중에 문제가 생겼습니다. 잠시 뒤 다시 눌러 주세요.'); });
+    }
+
     function mergeResults(results) {
         var ok = results.filter(function (r) { return r.data && r.data.mode === 'ai'; });
         if (!ok.length) return { reason: (results.filter(function (r) { return r.data && r.data.fallback; }).map(function (r) { return FALLBACK_REASON[r.data.fallback] || 'AI 생성에 실패했습니다'; })[0]) || (results[0] && results[0].reason) || '' };
@@ -3254,7 +3289,8 @@
             var baseName = unitName || '단원 ' + (again.members.length + 1);
             // 단원은 하나다. 나눠서 만든 결과는 하나로 합쳐 복습 회차마다 이 문제 은행에서 고른다
             var merged = mergeResults(done.results);
-            if (!merged.data) return failAdd((merged.reason || '문제를 만들지 못했습니다') + '. 잠시 뒤 다시 시도해 주세요.');
+            // 문제를 만들지 못해도 복습 일정은 먼저 잡는다. 문제는 단원에서 눌러 다시 만든다
+            var later = !merged.data;
             var failed = done.results.filter(function (r) { return !(r.data && r.data.mode === 'ai'); }).length;
             var entry = {
                 token: ReadAd.uid(), subject: subject, type: type, material: text, exam_date: exam, created: today,
@@ -3262,10 +3298,15 @@
                 unit: baseName.slice(0, 40)
             };
             var reasons = [];
-            var reason = applyResult(entry, merged);
-            if (reason) reasons.push(reason);
-            else if (failed) reasons.push('일부 구간은 AI로 만들지 못해 빠졌습니다');
-            freezeEnglishQuiz(entry);
+            if (later) {
+                entry.pending = true;
+                reasons.push('문제는 아직 만들지 못했지만 복습 일정은 먼저 잡았습니다. 단원에서 “문제 만들기”를 눌러 주세요');
+            } else {
+                var reason = applyResult(entry, merged);
+                if (reason) reasons.push(reason);
+                else if (failed) reasons.push('일부 구간은 AI로 만들지 못해 빠졌습니다');
+                freezeEnglishQuiz(entry);
+            }
             save(entry);
             var made = [entry];
             // 저장되지 않았으면 반쯤 만든 상태를 남기지 않는다
@@ -3286,7 +3327,11 @@
             var message = !reasons.length ? '' : reasons[0] + '. ';
             resetAddForm(true);
             // 다른 화면에서 복습 중이면 끌어오지 않고 오늘 화면에 알림만 남긴다
-            if (current === 'add') {
+            if (later) {
+                notice(message.trim());
+                render();
+                if (current === 'add') show('today');
+            } else if (current === 'add') {
                 notice('');
                 render();
                 showReady(tokens, message, true);
