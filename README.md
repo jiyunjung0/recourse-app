@@ -1,45 +1,58 @@
 # 리코스 앱
 
-시험 날짜와 학습 자료를 넣으면 복습 코스(일정, 복습 정리, 문제)를 만들고, 앱을 따라가며 복습하는 웹앱이다.
+시험 날짜와 학습 자료(PDF나 글)를 넣으면 복습 코스(일정, 복습 정리, 문제)를 만들고, 앱을 따라가며 복습하는 웹앱이다. 이미 공부한 내용을 시험 전에 다시 꺼내 보는 용도이고, 처음 배우는 용도가 아니다.
 사전 가입 검증 사이트(상위 폴더, re-course.netlify.app)와 그 구글 시트는 이 앱과 연결하지 않는다.
 
-## 실행 방법 (처음 보는 사람용)
-필요: Python 3.12. 웹 시험을 돌릴 때만 Node.js 18 이상. 아래 명령은 이 폴더(`recourse_app`)에서 실행한다.
+- **배포 주소:** https://recourse-app.vercel.app (화면과 서버가 같은 주소. 상태 확인 `/api/health`)
+- **소스:** 이 저장소. 화면은 `public/`(HTML·CSS·JavaScript), 서버는 `server/`(FastAPI)
 
-1. 설치
+## 평가자용 빠른 시작
+### 방법 1. 배포 주소에서 쓰기 (설치와 키가 필요 없다)
+1. https://recourse-app.vercel.app 을 연다.
+2. `샘플로 먼저 체험하기`를 누르면 과목 3개·단원 7개가 들어 있는 예시로 복습 흐름(문제 풀기, 틀린 부분 다시 보기, 일정, 달력)을 바로 볼 수 있다.
+3. 직접 만들려면 `내 코스 만들기` → 과목명·목표일(시험일) → `+ 단원 추가`에서 PDF를 불러오거나 글을 붙여넣는다. 만드는 데 30~60초가 걸린다. 서버가 Claude로 정리·서술형·O/X·빈칸·계산 문제와 AI 보충 설명을 만든다. 한 접속 주소가 하루에 AI를 40번까지 쓸 수 있다.
+4. 휴대폰에서는 브라우저 메뉴의 `홈 화면에 추가`로 설치한다(PWA).
+
+### 방법 2. 이 컴퓨터에서 실행하기
+필요: Python 3.12. 웹 시험을 돌릴 때만 Node.js 18 이상. 아래 명령은 이 폴더(`recourse_app`)에서 실행한다.
 ```powershell
 pip install -r requirements.txt
 ```
-2. **키 없이 실행** (AI 없이 Kiwi 형태소 분석으로 읽을거리와 빈칸을 만든다)
+**키 없이 실행** (샘플 체험과 화면 확인용. AI가 없으면 새 자료로 코스를 만들지 못한다. 품질이 낮은 문제를 내놓지 않기로 했기 때문이다)
 ```powershell
 python -m uvicorn server.app:create_app_from_env --factory --port 8788
 ```
-브라우저에서 http://localhost:8788 을 연다. `샘플로 먼저 체험하기`로 바로 써 볼 수 있다.
-
-3. **AI를 붙여 실행** (본인의 API 키가 필요하다. 복습 정리와 서술형은 AI를 붙였을 때만 나온다)
+**AI를 붙여 실행** (본인의 API 키가 필요하다)
 ```powershell
-python tools/run_with_ai.py
-```
-Gemini 키(무료)와 Claude 키(유료, 선택)를 창에 입력한다(화면에 보이지 않고 파일에 저장하지 않는다). http://localhost:8790 을 연다. 환경 변수로 직접 켜려면:
-```powershell
-$env:OPEN_ACCESS = '1'; $env:GEMINI_API_KEY = '키'; $env:ANTHROPIC_API_KEY = '키'
+$env:OPEN_ACCESS = '1'; $env:ANTHROPIC_API_KEY = '키'
 python -m uvicorn server.app:create_app_from_env --factory --port 8788
 ```
-환경 변수의 뜻은 아래 "Vercel 배포"의 표를 본다. Gemini가 실패하면 Claude(Haiku 5.5)로 넘어가고, 모두 안 되면 Kiwi로 만든다.
+브라우저에서 http://localhost:8788 을 연다. 키를 창에 숨겨서 입력하려면 `python tools/run_with_ai.py`(http://localhost:8790).
 
-4. 쓰는 순서: `과목 만들기`(과목명·목표일) → 과목 화면에서 `+ 단원 추가`(단원마다 PDF를 불러오거나 글을 붙여넣는다) → 단원마다 복습일이 잡힌다 → 복습일에 문제를 풀고, 틀린 부분만 다시 본다. 어려운 단원은 단원 화면의 `어려워서 재복습`으로 남은 일정을 더 촘촘하게 다시 잡는다.
-5. 시험
+시험
 ```powershell
 python -m unittest server.test_server
 ```
 ```powershell
 node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/backup.test.mjs test/headlines.test.mjs test/scenario.test.mjs test/slides.test.mjs test/reviewpack.test.mjs test/noise.test.mjs
 ```
-- 깨끗한 새 환경(새 가상환경)에서 위 설치와 실행을 처음부터 해 보지는 않았다.
+(2026-12-06 기준 서버 229개, 웹 155개 통과)
+
+### 환경변수 (서버가 읽는다. 값은 코드와 저장소에 넣지 않는다)
+| 이름 | 필요 | 설명 |
+|---|---|---|
+| `OPEN_ACCESS` | AI를 쓰려면 `1` | 접근 코드 없이 누구나 AI 사용. 한 접속 주소는 1분 15번, 하루 40번 |
+| `ANTHROPIC_API_KEY` | AI를 쓰려면 | Claude API 키. 기본 모델은 `claude-haiku-5-5`, 운영은 `CLAUDE_MODEL=claude-sonnet-5-5` |
+| `CLAUDE_MODEL` | 선택 | 쓸 Claude 모델 |
+| `GEMINI_API_KEY` | 선택 | Claude가 실패할 때 쓰는 무료 Gemini 3.5 Flash-Lite |
+| `HF_TOKEN` | 선택 | Hugging Face Inference API(크레딧이 있어야 한다). 공개 LLM은 Colab에서 직접 돌릴 수도 있다 |
+| `LLM_ORDER` | 선택 | 기본 `claude,gemini,huggingface` |
+| `DAILY_LIMIT`, `DAILY_PER_CLIENT` | 선택 | 서버 하루 총 횟수(기본 400), 접속 주소별(기본 40) |
+키가 하나도 없으면 AI를 부르지 않고 새 코스를 만들 수 없다. **전용 키에는 API 서비스에서 사용 한도를 걸어 둔다.** 이 횟수 제한은 서버 메모리에만 있어서 비용의 확실한 상한이 아니다.
 
 ## 흐름
 ```
-배포(Vercel):  웹앱(public/) ──같은 주소──> FastAPI(app.py → server/) ──> ① Claude Haiku 5.5 (유료, 저가)
+배포(Vercel):  웹앱(public/) ──같은 주소──> FastAPI(app.py → server/) ──> ① Claude (유료)
                                                   │                    ② 실패하면 Gemini 3.5 Flash-Lite (무료)
                                                   │                    ③ 실패하면 Hugging Face API (크레딧 필요)
                                                   │                    ④ 모두 안 되면 형태소 분석(Kiwi)
@@ -48,6 +61,33 @@ node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/back
 시험(Colab):   웹앱 ── ngrok 주소 ──> FastAPI ──> Colab에서 직접 돌리는 공개 LLM
 ```
 - 서버에 연결되지 않으면 브라우저의 간단한 방식으로 만든다.
+- 만드는 순서(서버 `build_course`): 정리·서술형·O/X·빈칸 생성 → 원문 확인 → 빠진 것 고쳐 쓰기 → 서술형 모범 답안 보충 → 빈칸 검수 → (병렬) 계산 문제, AI 보충 설명. 한 번에 최대 95초.
+
+## 제출한 기술 스택과 지금 상태 (2026-12-06)
+| 기술 | 상태 |
+|---|---|
+| HTML·CSS·JavaScript, SVG 코스 지도, pdf.js | 구현, 배포 |
+| PWA | 구현(서비스 워커, 홈 화면 설치). 배포 주소(https)에서 동작 |
+| FastAPI | 구현, 배포(Vercel). 시험 229개 |
+| Claude API | 구현, **운영에서 사용 중**(Sonnet 5.5). 로컬 평가 20개 구간 통과 |
+| 원문 확인 + Kiwi(kiwipiepy) | 구현·시험. AI가 쓴 문장을 원문과 대조해 어긋나면 원문으로 바꾸거나 뺀다 |
+| ts-fsrs 문제 순서 | 구현(`public/recall.js`) |
+| localStorage | 구현. 코스와 기록은 그 브라우저에만 저장, 백업 파일로 옮김 |
+| Apps Script·Google 시트 이용 기록 | 구현, 배포 주소에서 기록이 쌓임(`usage_log/Code.gs`) |
+| Colab + ngrok | 노트북 작성(`colab/recourse_server.ipynb`). 아래 "Colab에서 AI 서버 켜기" 순서로 실행한다 |
+| Hugging Face 공개 LLM | API 연결 코드와 Colab 직접 실행 코드, 비교 노트북(`colab/recourse_compare.ipynb`). API는 무료 크레딧이 없어 402 |
+| Tesseract.js | 만들지 않음. PDF의 그림·수식 쪽은 Claude가 쪽 그림을 읽는 방식으로 대신함 |
+
+**제출한 내용과 달라진 점:** 계속 켜 둘 수 있는 서버가 필요해 배포는 Colab+ngrok·Netlify 대신 Vercel로 했다(Colab은 세션이 끊기고 ngrok 주소가 바뀐다). 모델은 품질을 위해 Hugging Face 공개 LLM 대신 Claude를 먼저 쓰고, 공개 LLM은 Colab에서 직접 돌려 비교하는 용도로 남겼다. 무료 Gemini는 제출한 폼에 없던 대체 경로다. 제출한 내용에 없던 것: AI 보충 설명, 빈칸 검수, 계산 문제, 쪽 그림 읽기.
+
+## AI 보충과 검수 (2026-12-06)
+- **AI 보충**: 슬라이드 자료는 "왜"가 빠져 있어서, 원문에 없는 이유와 원리를 풀어 쓴 설명(단원당 최대 4개)과 심화 서술형(최대 3개)을 따로 보여 준다. 화면에서 원문 정리와 구분해 표시하고 "원문이 아니라 틀릴 수 있다"고 알린다. 같은 모델이 한 번 더 읽고 사실 오류·자료와 모순·지어낸 수치를 빼며, 검수를 못 하면 내지 않는다.
+- **서술형 모범 답안**: AI가 쓴 답안이 원문 확인을 못 넘으면 확인을 통과한 채점 항목을 이어 붙여 대신 채우고 "채점 항목을 차례로 이은 것"이라고 표시한다.
+- **빈칸 검수**: 정답이 하나로 정해지지 않거나, 너무 일반적이거나, 글에 그대로 드러나거나, 끊긴 조각인 빈칸을 같은 모델이 읽고 뺀다(최대 절반). O/X는 모델에게 맡기니 맞는 문제까지 빼서 코드 확인만 쓴다.
+- **로컬 평가**: `python tools/eval_local.py <자료 폴더> --order claude --limit 3`. 결과는 `ai_check_result/`(저장소에 올리지 않음)에 쌓인다. 직접 읽어 본 약점: O/X가 구간당 약 3개로 적고, 요약이 빈 정리가 남아 있다.
+
+---
+# 개발 기록 (날짜순으로 쌓인 설명. 위의 내용이 현재 상태다)
 
 ## 실제 강의 PDF 평가와 영어 지원 상태 (2026-12-02)
 - `public/slides.js`(슬라이드 구조 문제, 영어 줄글 빈칸)를 만들고 시험했지만 **앱 화면에는 아직 연결하지 않았다**(`index.html`에서 불러오지 않음). PDF 글에서 출처 줄을 빼고 `[n쪽]` 표시를 넣는 것과, 쪽 단위 묶음 나누기는 앱에 적용되어 있다.
@@ -126,24 +166,6 @@ node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/back
 | 샘플 체험 | 샘플임을 알리는 줄과 `샘플 지우기`. 내 코스를 만들면 샘플은 지워진다 |
 
 - 참고한 것: Duolingo 홈의 "다음에 할 것 하나" 구성, Todoist의 Today/Upcoming과 주간 날짜 줄, Android의 아래 탭(3~5개)·떠 있는 버튼 안내, Apple의 탭 막대 안내(탭은 이동용).
-
-## 제출한 기술 스택과 지금 상태 (2026-11-29)
-| 기술 | 상태 |
-|---|---|
-| HTML·CSS·JavaScript, SVG 코스 지도, pdf.js | 구현 |
-| PWA | 구현. 휴대폰 설치는 배포 주소(https)에서 확인 필요 |
-| FastAPI | 구현, 이 컴퓨터에서 시험 |
-| Colab + ngrok | 노트북 작성. **Colab 실행은 아직** |
-| Hugging Face 공개 LLM | API 연결 코드(`providers.py`)와 Colab 직접 실행 코드. **실제 모델 호출 성공은 아직** (크레딧 없음 402) |
-| Claude API | 연결 코드. 점검 도구로 **Haiku 5.5 실제 호출 성공**(2026-12-01, 예시 글 5개). 앱 화면에서는 아직 |
-| Gemini API (제출한 폼에는 없음, 2026-12-01 추가) | 연결 코드. 점검 도구로 **3.5 Flash-Lite 실제 호출 성공**(2026-12-01, 예시 글 5개). 앱 화면에서는 아직 |
-| 원문 확인 + Kiwi(kiwipiepy) | 구현·시험 |
-| 복습 일정, ts-fsrs 문제 순서, localStorage | 구현·시험 |
-| Apps Script·Sheets 이용 기록 | 구글 시트와 Apps Script 웹 앱을 만들었고, 시험 기록 한 줄이 `usage` 탭에 쌓이는 것을 확인했다(2026-12-04). 앱에서 실제로 기록을 보내는 것은 배포 주소에서만 켜진다. 배포는 아직 |
-| 배포 | **Vercel** 설정 작성. 배포는 아직 |
-| Tesseract.js | 이후 검토 (만들지 않음) |
-
-**제출한 내용과 달라진 점(발표 때 설명할 것):** 계속 켜 둘 수 있는 서버가 필요해 배포는 Colab+ngrok·Netlify 대신 Vercel로 한다. 비용 없이 운영하려고 상용 API인 Gemini 무료 요금제를 먼저 부른다(2026-12-01). Gemini는 Hugging Face 공개 LLM이 아니므로, 제출한 "공개 LLM 비교"는 `tools/ai_check.py`(Hugging Face API)나 Colab 비교 노트북으로 따로 해야 한다. 공개 LLM은 Colab에서 직접 돌리거나 Hugging Face API로 부르며, 이 API에는 국내 회사 모델(Kanana, A.X, Midm 등)이 없다(2026-11-29 제공 목록 기준).
 
 ## 폴더
 | 위치 | 역할 |
