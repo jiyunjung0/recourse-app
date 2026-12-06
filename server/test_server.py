@@ -2370,3 +2370,22 @@ class PdfTextCleanTest(unittest.TestCase):
         self.assertNotIn('이공계 자료', system)
         math = verify.split_sentences('\n'.join(['속도 v = 3 일 때 시간 t = 2 이면 거리 s = v * t = 6 이다.', '넓이 A = x^2 이므로 x가 2배가 되면 넓이는 4배가 된다.']))
         self.assertTrue(generator.looks_mathy(math))
+
+    def test_wrap_width_is_found_only_when_lines_pile_up_at_one_length(self):
+        piled = ['행정청이 처분을 하기 전에 상대방에게 의견을 말할 기회를 주는 절차' for _ in range(24)]       # 같은 길이로 끊긴 줄이 많다
+        self.assertGreaterEqual(len(piled[0]), 30)      # 폭은 30자 이상의 줄에서만 찾는다
+        self.assertEqual(verify.wrap_width(piled), len(piled[0]) // 5 * 5)
+        uneven = ['행정청이 처분을 하기 전에 ' + '상대방에게 의견을 말할 기회를 주는 ' * (i % 4) + '절차' for i in range(24)]      # 길이가 고르지 않은 붙여 넣은 글
+        self.assertEqual(verify.wrap_width(uneven), 0)
+        self.assertEqual(verify.wrap_width(piled[:5]), 0)
+
+    def test_line_filled_to_the_wrap_width_continues_on_the_next_line(self):
+        full = '행정청이 처분을 하기 전에 상대방에게 의견을 말할 기회를 주는 절차'
+        rest = '그 결과 처분이 취소될 수 있다.'
+        lines = []
+        for _ in range(24):
+            lines += [full, rest]
+        joined = verify.join_wrapped(lines)
+        self.assertEqual(joined[0], full + ' ' + rest)
+        self.assertEqual(len(joined), 24)
+        self.assertEqual(verify.join_wrapped([full, rest]), [full, rest])      # 줄바꿈 폭을 알 수 없는 짧은 글은 그대로 둔다

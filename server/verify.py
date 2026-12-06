@@ -299,7 +299,30 @@ def _cuts_a_word(a, b):
         return False
 
 
-def _wrap_kind(first, second):
+def wrap_width(lines):
+    """
+    PDF에서 읽은 글의 줄바꿈 폭(글자 수). 마침표 없이 끝난 한국어 줄 중 30% 넘게 같은 길이 구간에 몰려 있고 그보다 긴 줄이 거의 없을 때만 폭이 있다고 본다.
+    그냥 붙여 넣은 글은 줄 길이가 고르지 않아 폭이 없고, 그러면 아래의 길이 규칙은 쓰지 않는다. 없으면 0.
+    """
+    sizes = []
+    for line in lines:
+        text = line.strip()
+        if text and not _PAGE_MARK.match(text) and _hangul_share(text) >= 0.6 and not _STOP_END.search(text) and not _TERMINATED.search(text):
+            sizes.append(len(text))
+    if len(sizes) < 20:
+        return 0
+    bins = {}
+    for size in sizes:
+        bins[size // 5 * 5] = bins.get(size // 5 * 5, 0) + 1
+    peak = max((b for b in bins if b >= 30), key=lambda b: bins[b] + bins.get(b + 5, 0), default=None)
+    if peak is None:
+        return 0
+    near = bins[peak] + bins.get(peak + 5, 0)
+    longer = sum(count for b, count in bins.items() if b >= peak + 10)
+    return peak if near / len(sizes) >= 0.3 and longer / len(sizes) <= 0.1 else 0
+
+
+def _wrap_kind(first, second, width=0):
     """두 줄이 한 문장이 줄바꿈으로 나뉜 것이면 'gap'(띄어 쓴다) 또는 'cut'(낱말이 잘려 붙여 쓴다), 아니면 None."""
     a, b = first.strip(), second.strip()
     if not 10 <= len(a) or len(a) + len(b) > MAX_WRAPPED or not _HANGUL.match(b[:1]):
@@ -313,14 +336,14 @@ def _wrap_kind(first, second):
         return 'cut'
     if tail and _tag(tail[-1]) in _OPEN_END:
         return 'gap'
-    return None
+    return 'gap' if width and len(a) >= width else None      # 줄바꿈 폭까지 찬 줄은 다음 줄로 이어진 것이다. 잘린 낱말은 뒤의 mend_splits가 붙인다
 
 
 def join_wrapped(lines):
     """줄 목록에서 줄바꿈으로 끊긴 한국어 문장을 이어 붙인다."""
-    out = []
+    out, width = [], wrap_width(lines)
     for line in lines:
-        kind = _wrap_kind(out[-1], line) if out and line.strip() else None
+        kind = _wrap_kind(out[-1], line, width) if out and line.strip() else None
         if kind:
             out[-1] = out[-1].rstrip() + ('' if kind == 'cut' else ' ') + line.strip()
         else:
