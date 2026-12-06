@@ -2986,7 +2986,7 @@
         $('aiNote').textContent = state ? aiNote(state) : '';
         // 설정의 개인정보 안내에는 실제로 연결된 AI 서비스 이름을 적는다
         if (state && state.services.length) {
-            $('privacyText').textContent = '코스를 만들 때 입력한 내용이 AI 서비스(' + state.services.join(', ') + ')로 전송됩니다. PDF 파일 자체는 전송하지 않습니다. PDF의 그림·수식 읽기를 눌렀을 때만 고른 쪽의 화면 그림이 전송됩니다.';
+            $('privacyText').textContent = '코스를 만들 때 입력한 내용이 AI 서비스(' + state.services.join(', ') + ')로 전송됩니다. PDF 파일 자체는 전송하지 않고, PDF에서 뽑은 글만 입력칸에 들어간 뒤 전송됩니다.';
         }
         $('aiOff').hidden = !!state;
         $('infoMode').textContent = !state ? '연결된 서버가 없습니다. 브라우저의 규칙 방식으로 만듭니다.'
