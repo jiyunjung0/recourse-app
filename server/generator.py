@@ -279,7 +279,9 @@ def parse_review(text):
     return _json_object(text, ('flagged',))
 
 
-_MATHY = re.compile(r'[=≤≥←∇∑∫√±²∂∈×÷]|\b\d+\s*/\s*[A-Za-z0-9]\b|\^')
+_MATHY = re.compile(r'[≤≥←∇∑∫√±²∂∈×÷]|\b\d+\s*/\s*[A-Za-z0-9]\b|\^')
+# 등호는 법률·인문 글에서 "A = B(뜻한다)"처럼 말을 풀이하는 데도 쓴다("위법=A", "사익 보호성 = 법률상 이익"). 식은 등호 양쪽에 숫자나 기호가 이어진다
+_EQUATION = re.compile(r'[A-Za-z0-9)\]]\s*=\s*(?:[-+]?\s*\d|[-+(]?\s*[A-Za-z]\w*\s*[-+*/^(])')
 
 
 def looks_mathy(sentences):
@@ -291,7 +293,7 @@ def looks_mathy(sentences):
     count = getattr(sentences, 'formulas', None)
     if count is None:
         return True
-    return count > 0 or sum(bool(_MATHY.search(s)) for s in sentences) >= 2
+    return count > 0 or sum(bool(_MATHY.search(s) or _EQUATION.search(s)) for s in sentences) >= 2
 
 
 def has_numbers(sentences):

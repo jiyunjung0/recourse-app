@@ -93,7 +93,7 @@ def looks_like_formula(line):
     words = len(_WORD.findall(s))
     hangul = len(re.findall(r'[가-힣]', s))
     symbols = sum(ch in '=+*/^_<>|\\~∑' for ch in s)
-    if '=' in s and len(s) <= 90 and hangul <= 6 and words <= 4:
+    if '=' in s and len(s) <= 90 and hangul <= 6 and words <= 4 and re.search(r'[A-Za-z0-9]', _LIST_NUMBER.sub('', s)):      # "1) 행정 재산(=공물)"처럼 한글 낱말을 풀이하는 등호는 식이 아니다
         return True
     tokens = s.split()
     if len(tokens) >= 4 and sum(len(t) == 1 for t in tokens) / len(tokens) >= 0.6:
@@ -105,6 +105,14 @@ def looks_like_formula(line):
 
 def is_noise(line):
     return is_metadata(line) or looks_like_formula(line)
+
+
+_MATH_SIGNAL = re.compile(r'\d\s*[=+*^<>]\s*[\dA-Za-z(]|[A-Za-z)\]]\s*[=<>≈]\s*[-+(\d]|[A-Za-z)]\s*[+*^]\s*[\dA-Za-z(]')      # 슬래시는 주소와 날짜에도 있어 뺀다
+
+
+def has_math_signal(line):
+    """식 줄로 센 줄이 실제 수식인가. 주소 조각(\"usp=sharing\")이나 숫자 나열(\"1, 1, 2, 3, 5\")은 수식이 아니다."""
+    return bool(_MATH.search(line) or _MATH_SIGNAL.search(line))
 
 
 # 문제로 낼 수 없는 문장 조각: 수식 줄이 빠지면서 문장이 둘로 쪼개지거나 절반만 남는다.
@@ -260,6 +268,94 @@ def _join_by_score(line):
         return line
 
 
+# PDF에서 줄이 길어서 바뀐 한국어 문장은 줄 끝에서 끊긴 채 나온다("…행동 성향이" / "라고 주장하는 입장."). 끊긴 줄은 문제로 낼 수 없는 조각이 되므로 다시 잇는다.
+# 앞 줄이 조사나 이음 어미로 끝나면(문장이 거기서 끝날 수 없다) 잇고, 뒷줄이 조사나 어미로 시작하면 한 낱말이 잘린 것이라 띄어쓰기 없이 붙인다.
+# 제목처럼 명사로 끝나는 짧은 줄, 마침표나 "~다"로 끝난 줄, 글머리 기호나 영어로 시작하는 줄은 건드리지 않는다.
+_OPEN_END = {'JKS', 'JKC', 'JKG', 'JKO', 'JKB', 'JKV', 'JKQ', 'JX', 'JC', 'EC', 'ETM'}
+_BOUND_START = _OPEN_END | {'EF', 'EP', 'ETN', 'XSN', 'XSV', 'XSA'}
+_STOP_END = re.compile(r'[.!?。:：;…]["\'”’)\]]*$')
+MAX_WRAPPED = 400
+
+
+def _hangul_share(text):
+    letters = re.findall(r'[A-Za-z가-힣]', text)
+    return len(_HANGUL.findall(text)) / len(letters) if letters else 0.0
+
+
+def _tag(token):
+    return token.tag.split('-')[0]
+
+
+def _cuts_a_word(a, b):
+    """앞 줄 끝의 글자와 뒷줄 첫 글자가 한 낱말이 잘린 것인가("관찰가"+"능한", "공무"+"원"). 붙였을 때 형태소 분석 점수가 8 넘게 오르는 곳만 센다."""
+    left, right = re.search(r'[가-힣]+$', a), re.match(r'[가-힣]+', b)
+    if not left or not right:
+        return False
+    try:
+        kiwi = nlp.kiwi()
+        score = lambda text: kiwi.analyze(text, top_n=1)[0][1]
+        return score(left.group(0) + right.group(0)) - score(left.group(0) + ' ' + right.group(0)) >= 8
+    except Exception:
+        return False
+
+
+def _wrap_kind(first, second):
+    """두 줄이 한 문장이 줄바꿈으로 나뉜 것이면 'gap'(띄어 쓴다) 또는 'cut'(낱말이 잘려 붙여 쓴다), 아니면 None."""
+    a, b = first.strip(), second.strip()
+    if not 10 <= len(a) or len(a) + len(b) > MAX_WRAPPED or not _HANGUL.match(b[:1]):
+        return None
+    if _PAGE_MARK.match(a) or _PAGE_MARK.match(b) or _BULLET_LINE.match(b) or _hangul_share(a) < 0.6:
+        return None
+    if _STOP_END.search(a) or _TERMINATED.search(a):
+        return None
+    tail, head = nlp.tokens(a), nlp.tokens(b)
+    if _cuts_a_word(a, b) or (head and _tag(head[0]) in _BOUND_START):
+        return 'cut'
+    if tail and _tag(tail[-1]) in _OPEN_END:
+        return 'gap'
+    return None
+
+
+def join_wrapped(lines):
+    """줄 목록에서 줄바꿈으로 끊긴 한국어 문장을 이어 붙인다."""
+    out = []
+    for line in lines:
+        kind = _wrap_kind(out[-1], line) if out and line.strip() else None
+        if kind:
+            out[-1] = out[-1].rstrip() + ('' if kind == 'cut' else ' ') + line.strip()
+        else:
+            out.append(line)
+    return out
+
+
+# 글자 사이를 벌려 쓴 한글 소제목("(a) 주 관 설", "2. 당 사 자")은 식 줄로 오인되어 버려지므로 붙인다. 소제목만 건드린다:
+# 번호 머리를 뗀 나머지에서 한글이 든 낱말이 모두 한 글자이고 둘 이상일 때만이다. 보통 글의 "이 때", "그 후"는 해당하지 않는다.
+_ENUM_HEAD = re.compile(r'^\s*[(（\[]?\s*(?:\d{1,2}|[a-zA-Z]|[가-하]|[ivxIVX]{1,4})\s*[)）\].]\s*')
+_SECTION_NO = re.compile(r'제\s*(\d{1,2})\s*(절|장|편|관|조|항)')
+
+
+def join_spaced(line):
+    line = _SECTION_NO.sub(r'제\1\2', line)
+    head = _ENUM_HEAD.match(line)
+    cut = head.end() if head else 0
+    tokens = line[cut:].split()
+    syllables = [t for t in tokens if _HANGUL.search(t)]
+    if len(tokens) > 8 or len(syllables) < 2 or any(len(t) != 1 for t in syllables):
+        return line
+    words, run = [], ''
+    for token in tokens:
+        if _HANGUL.search(token):
+            run += token
+        else:
+            if run:
+                words.append(run)
+                run = ''
+            words.append(token)
+    if run:
+        words.append(run)
+    return line[:cut] + ' '.join(words)
+
+
 # 슬라이드 본문의 인용 번호("LLM performance[1,2]", "Self-RAG[1]"). 문제와 정리에 그대로 옮겨지면 읽기 어렵다
 # 강의 슬라이드에 자주 보이는, 뜻이 하나로 정해지는 영어 실수만 고친다 (문제 문장에 오타가 그대로 나오지 않게)
 _SLIPS = [(re.compile(r'\b([Ss])traight forward(ly)?\b'), r'\1traightforward\2'),
@@ -337,13 +433,18 @@ def split_sentences(text):
     "[3쪽]" 줄이 있으면 문장마다 쪽 번호를 .pages에 남긴다 (AI에게 슬라이드의 쪽 구분을 알려 주려는 것).
     """
     out, pages, page, title, seen = SentenceList(), [], 0, False, set()
+    heads = set()      # 글자 사이를 벌려 쓴 소제목이었던 줄 (짧아도 남긴다)
     squeezed = _word_length(str(text or '')) >= 6      # 글 전체가 띄어쓰기가 빠진 PDF인가
     # 줄마다 종류를 먼저 정한다: 쪽 구분, 수식·머리말(뺄 줄), 글. 수식 줄 바로 앞뒤의 글은 문장 조각일 수 있다
     entries = []
-    for line in reorder_slides(text).split('\n'):
+    for line in join_wrapped(reorder_slides(text).split('\n')):
         if not line.strip():
             continue
         line = fix_slips(_STEP_DOT.sub(r'\1: ', _CITATION.sub('', mend_splits(respace(line, squeezed)))).replace('v.s. ', 'vs '))
+        spaced = join_spaced(line)
+        if spaced != line:
+            heads.add(len(entries))
+            line = spaced
         line = re.sub(r'\?\s+A\.\s+', '? A: ', _LEAD_LABEL.sub(r'\1\2: ', line))      # 강의의 "Q. …? A. …"는 질문과 답을 한 문장으로 둔다
         mark = _PAGE_MARK.match(line.strip())
         entries.append(('mark', int(mark.group(1))) if mark else (('noise' if is_noise(line) else 'text'), line))
@@ -362,8 +463,8 @@ def split_sentences(text):
             part = _LIST_NUMBER.sub('', _BULLET.sub('', part))
             part = _strip_broken(re.sub(r'\s+', ' ', part).strip()).strip()
             # 쪽의 첫 줄은 슬라이드 제목이라 짧아도 남긴다 (AI가 항목을 제목과 함께 읽게 하려는 것)
-            if (len(part) >= 8 or (title and len(part) >= 3 and re.search(r'[A-Za-z가-힣]', part))) and not is_noise(part):
-                if is_broken(part, after and n == 0, before and n == len(parts) - 1, title) or is_restated(part, out) or is_admin(part):
+            if (len(part) >= 8 or ((title or k in heads) and len(part) >= 3 and re.search(r'[A-Za-z가-힣]', part))) and not is_noise(part):
+                if is_broken(part, after and n == 0, before and n == len(parts) - 1, title or k in heads) or is_restated(part, out) or is_admin(part):
                     continue
                 # 슬라이드 애니메이션으로 앞 쪽의 항목이 다음 쪽에 되풀이된 줄은 한 번만 둔다 (여러 번 나오면 핵심처럼 보여 문제가 몰린다)
                 if _plain(part) in seen:
@@ -373,7 +474,7 @@ def split_sentences(text):
                 pages.append(page)
                 title = False
     out.pages = pages if any(pages) else None
-    out.formulas = sum(1 for kind, line in entries if kind == 'noise' and looks_like_formula(line))      # 문장에서 뺀 식 줄의 수
+    out.formulas = sum(1 for kind, line in entries if kind == 'noise' and looks_like_formula(line) and has_math_signal(line))      # 문장에서 뺀 식 줄의 수
     return out
 
 
