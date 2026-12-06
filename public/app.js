@@ -408,7 +408,8 @@
     }
 
     // 코스 길: 점선이 굽이치며 이어지고, 원 크기로 종류를 나눈다.
-    // 단원 복습은 작은 원, 과목 전체 복습은 "전체"가 적힌 큰 원, 끝낸 복습은 체크, 지금 할 복습은 색이 찬 원, 맨 끝은 목표일 별.
+    // 단원 복습은 작은 원, 과목 전체 복습은 "전체"가 적힌 큰 원. 크기는 이 두 가지뿐이고 지금 할 복습도 크기를 키우지 않는다.
+    // 끝낸 복습은 체크, 지금 할 복습은 색이 찬 원, 맨 끝은 목표일 별.
     // 작은 물범이 지금 할 복습 옆에 있다. 접어 둔 복습은 "이후 복습" 줄을 눌러 펼친다
     function coursePath(events, finished, examDate, name, color, expanded, onMore) {
         var upcoming = events.filter(function (ev) { return ev.state !== 'done'; });
@@ -430,6 +431,7 @@
         steps.forEach(function (st, i) { if (nowAt < 0 && st.ev && st.ev.state !== 'done') nowAt = i; });
         var rim = shade(color, -0.12);
         var LINE = '#c9ccd3';
+        var SMALL = 9, BIG = 22;
 
         var svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': name + ' 복습 코스: ' + steps.map(function (st) {
             return st.kind === 'goal' ? '목표일 ' + md(examDate) : (st.title || (md(st.ev.date) + (st.ev.big ? ' 전체 복습' : ' 단원 복습')));
@@ -473,8 +475,8 @@
                 return;
             }
             if (st.kind === 'done') {
-                node(x, y, 12, color, rim); check(x, y, 1);
-                side(x, 12, y, '완료', finished + '번');
+                node(x, y, SMALL, color, rim); check(x, y, 0.8);
+                side(x, SMALL, y, '완료', finished + '번');
                 return;
             }
             if (st.kind === 'goal') {
@@ -483,11 +485,10 @@
                 side(x, 20, y, mdw(examDate), '목표일 · ' + whenText(examDate));
                 return;
             }
-            var ev = st.ev, big = st.kind === 'big', r = big ? 20 : 12, isDone = ev.state === 'done', missed = ev.state === 'missed', now = i === nowAt;
+            var ev = st.ev, big = st.kind === 'big', r = big ? BIG : SMALL, isDone = ev.state === 'done', missed = ev.state === 'missed', now = i === nowAt;
             if (isDone) {
-                node(x, y, r, color, rim); check(x, y, big ? 1.3 : 1);
+                node(x, y, r, color, rim); check(x, y, big ? 1.3 : 0.8);
             } else if (now) {
-                svg.appendChild(svgEl('circle', { cx: x, cy: y, r: r + 6, fill: 'none', stroke: color, 'stroke-width': 2.4, opacity: 0.45 }));
                 node(x, y, r, color, rim);
                 if (big) svg.appendChild(svgEl('text', { x: x, y: y + 4.5, 'text-anchor': 'middle', 'font-size': 12.5, 'font-weight': 800, fill: '#ffffff' }, '전체'));
             } else if (missed) {
@@ -502,7 +503,7 @@
 
         // 물범: 지금 할 복습 원 위에 올라서서 게임 캐릭터처럼 웅크렸다 뛰고 착지한다
         if (nowAt >= 0) {
-            var np = pos[nowAt], rr = steps[nowAt].kind === 'big' ? 20 : 12, size = 36;
+            var np = pos[nowAt], rr = steps[nowAt].kind === 'big' ? BIG : SMALL, size = 36;
             var feet = svgEl('g', { transform: 'translate(' + np.x + ' ' + (np.y - rr + 3) + ')' });
             var shadow = svgEl('ellipse', { cx: 0, cy: 1, rx: 11, ry: 3, fill: '#000000', opacity: 0.16 });
             feet.appendChild(shadow);
