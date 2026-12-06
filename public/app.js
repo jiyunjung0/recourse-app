@@ -939,6 +939,26 @@
         return row;
     }
 
+    // 오늘 화면에서 보고 있는 과목. 화살표로 바꾸고, 그 과목이 없어지면 맨 앞 과목으로 돌아간다
+    var todayGroup = '';
+    function subjectNav(subjects, at) {
+        var nav = el('div', 'cc-nav');
+        function go(step) {
+            return function () {
+                todayGroup = groupKey(subjects[(at + step + subjects.length) % subjects.length].e);
+                render();
+            };
+        }
+        var prev = button('cc-arrow', '‹', go(-1));
+        prev.setAttribute('aria-label', '이전 과목');
+        var next = button('cc-arrow', '›', go(1));
+        next.setAttribute('aria-label', '다음 과목');
+        nav.appendChild(prev);
+        nav.appendChild(el('span', 'cc-count', (at + 1) + ' / ' + subjects.length));
+        nav.appendChild(next);
+        return nav;
+    }
+
     function renderToday(items) {
         var active = items.filter(function (i) { return i.st.kind !== 'finished'; });
         var past = items.filter(function (i) { return i.st.kind === 'finished'; })
@@ -967,16 +987,20 @@
         box.hidden = total < 2;
         if (total > 1) box.appendChild(progressBar('오늘 복습', doneToday + ' / ' + total + '개', doneToday / total * 100));
 
-        // 큰 카드는 과목마다 하나. 과목 안에서 지금 할 단원(없으면 가장 앞선 단원)을 대표로 쓰고,
-        // 같은 과목의 나머지 오늘 할 단원은 아래 "오늘 이어서 할 복습"에 적는다
+        // 과목마다 대표 단원 하나(지금 할 단원, 없으면 가장 앞선 단원). 화면이 길어지지 않게 큰 카드는
+        // 한 번에 한 과목만 보여 주고, 과목 이름 옆 화살표로 다른 과목으로 넘긴다
         var dueList = sorted.filter(function (i) { return i.st.kind === 'due'; });
         var picked = {};
-        var main = sorted.filter(function (i) {
+        var subjects = sorted.filter(function (i) {
             if (picked[groupKey(i.e)]) return false;
             picked[groupKey(i.e)] = true;
             return true;
         });
-        var later = dueList.filter(function (i) { return main.indexOf(i) < 0; });
+        var at = 0;
+        subjects.forEach(function (it, n) { if (groupKey(it.e) === todayGroup) at = n; });
+        var main = subjects.slice(at, at + 1);
+        // 보고 있는 과목의 나머지 오늘 할 단원만 아래 "오늘 이어서 할 복습"에 적는다
+        var later = dueList.filter(function (i) { return main.length && i !== main[0] && groupKey(i.e) === groupKey(main[0].e); });
         // 단원이 많이 겹치면 줄였다고 알린다
         var capNote = $('capNote');
         capNote.hidden = !capToday || !dueList.length;
@@ -987,7 +1011,11 @@
         var feed = $('feed');
         feed.innerHTML = '';
         mockDue.forEach(function (m) { feed.appendChild(mockCard(m)); });
-        main.forEach(function (it) { feed.appendChild(courseCard(it, false, items.filter(function (i) { return groupKey(i.e) === groupKey(it.e); }))); });
+        main.forEach(function (it) {
+            var card = courseCard(it, false, items.filter(function (i) { return groupKey(i.e) === groupKey(it.e); }));
+            if (subjects.length > 1) card.querySelector('.cc-head').insertBefore(subjectNav(subjects, at), card.querySelector('.cc-dday'));
+            feed.appendChild(card);
+        });
         if (items.length && !active.length) {
             var again = el('div', 'card');
             again.appendChild(el('p', 'card-text', '다음 시험이 생기면 새 과목을 만듭니다. 지난 과목에서 목표일을 새로 정하면 같은 자료를 다시 쓸 수 있습니다.'));
@@ -1012,7 +1040,7 @@
         });
 
         // 위 큰 카드에 나온 과목은 아래 목록에 다시 적지 않는다 (그 과목의 다른 단원은 카드를 눌러 과목 화면에서 본다)
-        var shown = main.map(function (i) { return groupKey(i.e); });
+        var shown = subjects.map(function (i) { return groupKey(i.e); });
         var rest = sorted.filter(function (i) { return main.indexOf(i) < 0 && later.indexOf(i) < 0 && shown.indexOf(groupKey(i.e)) < 0; });
         $('otherBox').hidden = !rest.length;
         var list = $('otherList');

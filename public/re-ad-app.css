@@ -171,6 +171,9 @@ body[data-view="today"] .app-main, body[data-view="materials"] .app-main { paddi
 .cc-open h2::after { content: " ›"; color: var(--sub); font-weight: 700; }
 .cc-unit { margin: 2px 0 10px; font-size: 0.82rem; color: var(--sub); }
 .cc-tag { flex: none; font-size: 0.68rem; font-weight: 700; color: var(--sub); background: var(--soft); border-radius: 999px; padding: 2px 8px; }
+.cc-nav { flex: none; display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.cc-arrow { width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); font-size: 1.1rem; font-weight: 700; line-height: 1; cursor: pointer; }
+.cc-count { min-width: 34px; text-align: center; font-size: 0.74rem; font-weight: 700; color: var(--sub); }
 .cc-dday { flex: none; font-size: 0.78rem; font-weight: 800; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 3px 10px; }
 .course-svg { display: block; width: 100%; height: auto; margin: 10px 0 4px; }
 .goal-row { margin: 12px 0 4px; }
