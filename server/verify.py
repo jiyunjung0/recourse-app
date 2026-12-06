@@ -168,6 +168,22 @@ def _word_length(text):
     return len(re.findall(r'[가-힣]', text)) / max(1, len(words))
 
 
+# 수업 운영 안내(과제 일정, 마감, 공지, 성적 비율, 출석, 오피스 아워)는 학습 내용이 아니라서 문제로 만들면 안 된다
+_ADMIN = re.compile(
+    r'\b(?:assignment|homework|hw|project|report|exam|quiz|midterm|final)s?\s*#?\d*\s*(?:deadline|due|will be (?:released|announced|posted|given)|is due|submission)'
+    r'|\b(?:deadline|due (?:date|on|by)|late (?:submission|days?|penalty)|submission (?:deadline|date)|submit (?:your|the|by|before|via|on)\b'
+    r'|assignment\s*#?\d|homework\s*#?\d|final project|term project|course project|project (?:proposal|report|presentation|deadline|schedule)'
+    r'|office hours?|syllabus|grading (?:policy|scheme|breakdown)|attendance|announcements?|piazza|teaching assistants?|class schedule|lecture schedule'
+    r'|midterm (?:exam|date|schedule)|final exam|exam (?:date|schedule|will cover))\b'
+    r'|과제\s*\d*\s*(?:제출|마감|공지|일정|안내|발표)|(?:제출|마감)\s*(?:기한|일|일정)|마감(?:일|기한)?\s*[:：]|(?<![가-힣])출석|(?<![가-힣])성적\s*(?:비율|평가|반영)'
+    r'|중간고사\s*(?:일정|범위|날짜)|기말고사\s*(?:일정|범위|날짜)|시험\s*(?:일정|범위)|공지\s*사항|오피스\s*아워|강의\s*계획서|수업\s*(?:일정|운영)|프로젝트\s*(?:제안|일정|발표|제출)',
+    re.I)
+
+
+def is_admin(text):
+    return bool(_ADMIN.search(text))
+
+
 def respace(line, whole=False):
     """
     띄어쓰기가 거의 없는 한글 줄("논리실증주의의의미검증주의로부터…")은 형태소 분석기로 띄어 쓴다.
@@ -213,7 +229,7 @@ def split_sentences(text):
             part = _strip_broken(re.sub(r'\s+', ' ', part).strip()).strip()
             # 쪽의 첫 줄은 슬라이드 제목이라 짧아도 남긴다 (AI가 항목을 제목과 함께 읽게 하려는 것)
             if (len(part) >= 8 or (title and len(part) >= 3 and re.search(r'[A-Za-z가-힣]', part))) and not is_noise(part):
-                if is_broken(part, after and n == 0, before and n == len(parts) - 1, title) or is_restated(part, out):
+                if is_broken(part, after and n == 0, before and n == len(parts) - 1, title) or is_restated(part, out) or is_admin(part):
                     continue
                 out.append(part)
                 pages.append(page)
@@ -380,8 +396,6 @@ def check_point(sentences, item, pool=(), max_refs=MAX_REFS):
         problem, new_words = check_statement(text, sentences, refs, pool, lenient=True)
     if problem:
         sources = [sentences[i - 1] for i in refs[:2]]
-        if any(source.rstrip("”’') ").endswith('?') for source in sources):
-            return None, problem + ' (원문이 물음이라 정리 문장으로 쓰지 않음)'      # 슬라이드의 물음을 그대로 옮기면 정리가 되지 않는다
         return {'text': ' '.join(sources), 'sources': sources, 'extra': [], 'verbatim': True}, problem
     sources = [sentences[i - 1] for i in refs]
     point = {'text': text, 'sources': sources, 'extra': new_words}

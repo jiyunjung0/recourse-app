@@ -3260,7 +3260,7 @@
             var baseName = unitName || '단원 ' + (again.members.length + 1);
             // 단원은 하나다. 나눠서 만든 결과는 하나로 합쳐 복습 회차마다 이 문제 은행에서 고른다
             var merged = mergeResults(done.results);
-            if (!merged.data) return failAdd((merged.reason || 'AI 서버에 연결하지 못했습니다') + '. AI 없이는 문제와 읽을거리를 만들지 않습니다. 잠시 뒤 다시 시도해 주세요.');
+            if (!merged.data) return failAdd((merged.reason || '문제를 만들지 못했습니다') + '. 잠시 뒤 다시 시도해 주세요.');
             var failed = done.results.filter(function (r) { return !(r.data && r.data.mode === 'ai'); }).length;
             var entry = {
                 token: ReadAd.uid(), subject: subject, type: type, material: text, exam_date: exam, created: today,

@@ -1845,6 +1845,12 @@ class ComposedAnswerAndCodeJudgeTests(unittest.TestCase):
         self.assertEqual(verify.respace(normal), normal)
         self.assertEqual(verify.respace('Plain English sentence with enough words in it.'), 'Plain English sentence with enough words in it.')
 
+    def test_course_logistics_sentences_are_never_used(self):
+        text = 'Assignment #2' + chr(10) + 'Deadline: 5/21 23:59 p.m.' + chr(10) + 'Late submission will receive penalty' + chr(10) + 'Final project will be released right after the deadline.' + chr(10) + 'Gradient descent updates the weights by the negative gradient of the loss.'
+        self.assertEqual(list(verify.split_sentences(text)), ['Gradient descent updates the weights by the negative gradient of the loss.'])
+        self.assertTrue(verify.is_admin('과제 제출은 금요일까지입니다.'))
+        self.assertFalse(verify.is_admin('천성적으로 훈련을 통해 참 행동을 배운다.'))
+
     def test_korean_flip_keeps_grammar_and_skips_comparisons(self):
         self.assertEqual(verify._flipped('기억이 얼마나 줄어드는지를 조사했다.'), ['기억이 얼마나 늘어나는지를 조사했다.'])      # '늘어드는'이 되면 안 된다
         self.assertEqual(verify._flipped('시험 직전에 잠을 줄이고 외우는 것보다 충분히 자는 것이 유리하다.'), [])      # 비교하는 문장은 한 곳만 뒤집으면 틀렸는지 알 수 없다
