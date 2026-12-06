@@ -941,12 +941,15 @@
 
     // 오늘 화면에서 보고 있는 과목. 화살표로 바꾸고, 그 과목이 없어지면 맨 앞 과목으로 돌아간다
     var todayGroup = '';
+    var slideStep = 0;   // 화살표로 넘긴 방향. 다음 그리기에서 새 카드를 그쪽에서 밀려 들어오게 한다
     function subjectNav(subjects, at) {
         var nav = el('div', 'cc-nav');
         function go(step) {
             return function () {
                 todayGroup = groupKey(subjects[(at + step + subjects.length) % subjects.length].e);
+                slideStep = step;
                 render();
+                slideStep = 0;
             };
         }
         var prev = button('cc-arrow', '‹', go(-1));
@@ -1014,6 +1017,7 @@
         main.forEach(function (it) {
             var card = courseCard(it, false, items.filter(function (i) { return groupKey(i.e) === groupKey(it.e); }));
             if (subjects.length > 1) card.querySelector('.cc-head').insertBefore(subjectNav(subjects, at), card.querySelector('.cc-dday'));
+            if (slideStep) card.classList.add(slideStep > 0 ? 'slide-next' : 'slide-prev');
             feed.appendChild(card);
         });
         if (items.length && !active.length) {

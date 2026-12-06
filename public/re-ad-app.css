@@ -29,7 +29,7 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
-html { background: var(--paper); }
+html { background: var(--paper); overflow-x: clip; }
 
 body.app {
 	font-family: 'Pretendard Variable', Pretendard, 'Malgun Gothic', 'Apple SD Gothic Neo', system-ui, sans-serif;
@@ -174,6 +174,11 @@ body[data-view="today"] .app-main, body[data-view="materials"] .app-main { paddi
 .cc-nav { flex: none; display: flex; align-items: center; gap: 2px; margin-left: auto; }
 .cc-arrow { width: 30px; height: 30px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); font-size: 1.1rem; font-weight: 700; line-height: 1; cursor: pointer; }
 .cc-count { min-width: 34px; text-align: center; font-size: 0.74rem; font-weight: 700; color: var(--sub); }
+.course-card.slide-next { animation: slide-next 0.32s cubic-bezier(0.22, 1, 0.36, 1); }
+.course-card.slide-prev { animation: slide-prev 0.32s cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes slide-next { from { transform: translateX(70%); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes slide-prev { from { transform: translateX(-70%); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .course-card.slide-next, .course-card.slide-prev { animation: none; } }
 .cc-dday { flex: none; font-size: 0.78rem; font-weight: 800; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 3px 10px; }
 .course-svg { display: block; width: 100%; height: auto; margin: 10px 0 4px; }
 .goal-row { margin: 12px 0 4px; }
