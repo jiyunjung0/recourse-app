@@ -84,9 +84,20 @@ npx netlify-cli deploy --prod --dir netlify_dist --create-site 사이트이름
 | ts-fsrs 문제 순서 | 구현(`public/recall.js`) |
 | localStorage | 구현. 코스와 기록은 그 브라우저에만 저장, 백업 파일로 옮김 |
 | Apps Script·Google 시트 이용 기록 | 구현, 배포 주소에서 기록이 쌓임(`usage_log/Code.gs`) |
-| Colab + ngrok | 노트북 작성(`colab/recourse_server.ipynb`). 아래 "Colab에서 AI 서버 켜기" 순서로 실행한다 |
-| Hugging Face 공개 LLM | API 연결 코드와 Colab 직접 실행 코드, 비교 노트북(`colab/recourse_compare.ipynb`). API는 무료 크레딧이 없어 402 |
+| Colab + ngrok | **실행 확인(2026-12-06)**. Colab T4에서 노트북을 실행해 ngrok 주소로 FastAPI가 열렸고, 밖에서 `/api/health`와 코스 만들기 요청이 응답했다(`colab/recourse_server.ipynb`) |
+| Hugging Face 공개 LLM | **실행 확인(2026-12-06)**. Colab T4에서 `kakaocorp/kanana-1.5-8b-instruct-2505`(Apache-2.0)를 직접 돌려 앱이 만든 결과를 받았다. 아래 비교 표 참고. Inference API는 무료 크레딧이 없어 쓰지 못했다(402) |
 | Tesseract.js | 만들지 않음. PDF의 그림·수식 쪽은 Claude가 쪽 그림을 읽는 방식으로 대신함 |
+
+### 공개 LLM과 Claude 비교 (2026-12-06, 같은 자료)
+같은 자료(경사하강법 8문장)를 앱에 넣어 만든 결과. 한 번씩만 돌렸고, 독립된 평가가 아니라 참고용이다.
+
+| 모델 | 어디서 | 걸린 시간 | 정리 묶음 | 서술형 | O/X | 빈칸 | AI 보충 설명 |
+|---|---|---|---|---|---|---|---|
+| kanana-1.5-8b-instruct (공개, Apache-2.0) | Colab T4 | 278초 | 2 | 1 | 1 | 1 | 0 |
+| Claude Haiku 5.5 | API | 20초 | 3 | 1(+심화 3) | 2 | 5 | 3 |
+
+- 공개 8B 모델은 서술형 질문의 질은 비슷했지만, 만든 문제의 수와 속도가 크게 떨어지고 원문 확인에서 많이 걸러져 AI 보충을 만들지 못했다. 그래서 **서비스 본체는 Claude**를 쓰고, 공개 LLM은 Colab에서 직접 돌리는 경로로 남겼다.
+- 무료 Colab은 세션이 끊기고 ngrok 주소가 바뀌어서 항상 켜 두는 서비스에는 맞지 않는다. 배포는 Vercel로 한 이유다.
 
 **제출한 내용과 달라진 점:** 계속 켜 둘 수 있는 서버가 필요해 배포는 Colab+ngrok·Netlify 대신 Vercel로 했다(Colab은 세션이 끊기고 ngrok 주소가 바뀐다). 모델은 품질을 위해 Hugging Face 공개 LLM 대신 Claude를 먼저 쓰고, 공개 LLM은 Colab에서 직접 돌려 비교하는 용도로 남겼다. 무료 Gemini는 제출한 폼에 없던 대체 경로다. 제출한 내용에 없던 것: AI 보충 설명, 빈칸 검수, 계산 문제, 쪽 그림 읽기.
 

@@ -681,7 +681,8 @@
     function questionLabel(quiz) {
         var essays = quiz.filter(isEssay).length, judges = quiz.filter(isJudge).length, calcs = quiz.filter(isCalc).length;
         if (!quiz.some(function (q) { return q.kind; })) return '빈칸 ' + quiz.length + '문제';
-        var parts = [judges ? 'O/X ' + judges : '', calcs ? '계산 ' + calcs : '', essays ? '서술형 ' + essays : ''].filter(Boolean);
+        var blanks = quiz.length - essays - judges - calcs;      // 빈칸과 용어·개념 카드. 빠뜨리면 괄호의 합이 전체 문제 수와 맞지 않는다
+        var parts = [blanks ? '빈칸 ' + blanks : '', judges ? 'O/X ' + judges : '', calcs ? '계산 ' + calcs : '', essays ? '서술형 ' + essays : ''].filter(Boolean);
         return '문제 ' + quiz.length + '개' + (parts.length ? '(' + parts.join(', ') + ')' : '');
     }
     function readingLabel(it) {
