@@ -1838,6 +1838,13 @@ class ComposedAnswerAndCodeJudgeTests(unittest.TestCase):
         out, _ = verify.compose_answers({'essays': [self.essay(items=long_items)]})
         self.assertLessEqual(len(out['essays'][0]['answer']['text']), verify.COMPOSED_LIMIT)
 
+    def test_respace_fixes_only_squeezed_korean_lines(self):
+        squeezed = '의미에대한검증주의로부터심리학적진술에대한다음과같은견해가자동적으로따라나온다.'
+        self.assertIn(' ', verify.respace(squeezed))
+        normal = '의미에 대한 검증주의로부터 심리학적 진술에 대한 다음과 같은 견해가 따라 나온다.'
+        self.assertEqual(verify.respace(normal), normal)
+        self.assertEqual(verify.respace('Plain English sentence with enough words in it.'), 'Plain English sentence with enough words in it.')
+
     def test_korean_flip_keeps_grammar_and_skips_comparisons(self):
         self.assertEqual(verify._flipped('기억이 얼마나 줄어드는지를 조사했다.'), ['기억이 얼마나 늘어나는지를 조사했다.'])      # '늘어드는'이 되면 안 된다
         self.assertEqual(verify._flipped('시험 직전에 잠을 줄이고 외우는 것보다 충분히 자는 것이 유리하다.'), [])      # 비교하는 문장은 한 곳만 뒤집으면 틀렸는지 알 수 없다

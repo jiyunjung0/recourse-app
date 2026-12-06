@@ -162,17 +162,39 @@ class SentenceList(list):
     pages = None
 
 
+def _word_length(text):
+    """한글 글자 수 ÷ 한글이 든 낱말 수. 평소 글은 3~4, 띄어쓰기가 빠진 글은 10 안팎이다."""
+    words = [w for w in text.split() if re.search(r'[가-힣]', w)]
+    return len(re.findall(r'[가-힣]', text)) / max(1, len(words))
+
+
+def respace(line, whole=False):
+    """
+    띄어쓰기가 거의 없는 한글 줄("논리실증주의의의미검증주의로부터…")은 형태소 분석기로 띄어 쓴다.
+    PDF에서 글을 꺼낼 때 슬라이드의 띄어쓰기가 빠지는 경우가 있고, 그대로 두면 정리 문장과 문제가 읽기 어렵다.
+    평소처럼 띄어 쓴 줄은 건드리지 않는다(분석기가 오히려 붙이는 곳이 있다). whole은 글 전체가 그런 경우라 기준을 낮춘다.
+    """
+    if len(re.findall(r'[가-힣]', line)) < (6 if whole else 10) or _word_length(line) < (6 if whole else 9):
+        return line
+    try:
+        return nlp.kiwi().space(line)
+    except Exception:
+        return line
+
+
 def split_sentences(text):
     """
     문장 나누기. 웹앱(public/headlines.js)의 sentences와 같은 규칙이다. 수식과 머리말·꼬리말 줄은 뺀다.
     "[3쪽]" 줄이 있으면 문장마다 쪽 번호를 .pages에 남긴다 (AI에게 슬라이드의 쪽 구분을 알려 주려는 것).
     """
     out, pages, page, title = SentenceList(), [], 0, False
+    squeezed = _word_length(str(text or '')) >= 6      # 글 전체가 띄어쓰기가 빠진 PDF인가
     # 줄마다 종류를 먼저 정한다: 쪽 구분, 수식·머리말(뺄 줄), 글. 수식 줄 바로 앞뒤의 글은 문장 조각일 수 있다
     entries = []
     for line in str(text or '').split('\n'):
         if not line.strip():
             continue
+        line = respace(line, squeezed)
         mark = _PAGE_MARK.match(line.strip())
         entries.append(('mark', int(mark.group(1))) if mark else (('noise' if is_noise(line) else 'text'), line))
     for k, (kind, line) in enumerate(entries):
