@@ -389,12 +389,69 @@ class StructuredNotesTest(unittest.TestCase):
             labeled('가', S[0], 1), labeled('나', '세종은 1443년에 개척하였다', 3), labeled('다', '측우기는 강우량을 재는 기구', 2)])]})
         self.assertEqual(verify.copy_stats(result), (3, 2))
 
+    def test_a_dropped_compare_title_names_what_is_compared(self):
+        # 모델의 제목이 원문 밖 이름 때문에 걸러지면, 첫 이름표 하나가 아니라 비교 대상을 함께 쓴다
+        self.assertEqual(self.one(title='장영실의 업적')['title'], '훈민정음 · 4군 6진')
+        self.assertEqual(self.one(title='세종의 업적')['title'], '세종의 업적')                            # 제목이 통과하면 그대로
+        listed = self.one(title='장영실의 업적', kind='list')
+        self.assertEqual(listed['title'], '훈민정음')                                                    # 비교가 아니면 예전처럼 첫 이름표
+        names = [{'label': name} for name in ('가' * 12, '나' * 12, '다' * 12, '라' * 12, '마' * 12)]
+        title = verify._compare_title(names)
+        self.assertEqual(title, ' · '.join(['가' * 12, '나' * 12]))                                    # 셋이면 44자라 40자 안에 드는 둘까지만
+        self.assertEqual(verify._compare_title([{'label': '가' * 12}, {'label': '나' * 40}]), '')       # 둘이 들어가지 않으면 비운다
+
+    def test_english_question_titles_up_to_the_english_limit_are_kept(self):
+        title = 'What is usability evaluation and its types?'         # 42자. 한국어 한도(40)였을 때는 걸러져 첫 이름표로 바뀌었다
+        sentences = ['Usability evaluation checks whether a product is easy to use.', 'Formative evaluation improves the design during development.',
+                     'Summative evaluation judges the finished product at the end.']
+        points = [labeled('Formative', 'Done during development to improve the design', 2), labeled('Summative', 'Judges the finished product at the end', 3)]
+        notes, _ = verify.check_notes(sentences, [{'title': title, 'kind': 'compare', 'points': points}], 3)
+        self.assertEqual(notes[0]['title'], title)
+        too_long = 'What is usability evaluation and what are its many kinds and types?'
+        notes, _ = verify.check_notes(sentences, [{'title': too_long, 'kind': 'compare', 'points': points}], 3)
+        self.assertEqual(notes[0]['title'], 'Formative · Summative')
+
     def test_schema_has_kind_summary_and_label(self):
         notes = providers.SCHEMA['properties']['notes']['items']['properties']
         self.assertEqual(notes['kind']['enum'], list(verify.NOTE_KINDS))
         self.assertEqual(list(notes['summary']['properties']), ['text', 'refs'])
         self.assertEqual(list(notes['points']['items']['properties']), ['label', 'text', 'refs'])
         self.assertIn('summary', generator.SYSTEM)
+
+
+class RestatedItemTest(unittest.TestCase):
+    """AI 항목이 원문으로 바뀌어 같은 내용의 AI 항목과 함께 남으면 같은 말이 두 번 나온다"""
+    GOOD = point('세종은 훈민정음을 창제하였다', 1)
+    BAD = point('세종은 훈민정음을 1443년에 창제하였다', 1)        # 원문에 없는 숫자 → 원문 문장으로 바뀐다
+    OTHER = point('세종은 4군과 6진을 개척하였다', 3)
+
+    def essay(self, *items):
+        result = {'essays': verify.check_essays(S, [dict(ESSAY, items=list(items))], 3)[0]}
+        return verify.tidy(result)['essays'][0]
+
+    def test_a_replaced_item_that_repeats_another_item_is_dropped(self):
+        essay = self.essay(self.GOOD, self.BAD, self.OTHER)
+        self.assertEqual([i['text'] for i in essay['items']], ['세종은 훈민정음을 창제하였다', '세종은 4군과 6진을 개척하였다'])
+        self.assertFalse(any(i.get('verbatim') for i in essay['items']))
+
+    def test_a_replaced_item_with_its_own_content_stays(self):
+        essay = self.essay(self.GOOD, point('측우기는 1443년에 만들었다', 2), self.OTHER)
+        self.assertEqual(sum(bool(i.get('verbatim')) for i in essay['items']), 1)
+        self.assertEqual(len(essay['items']), 3)
+
+    def test_items_never_drop_below_the_minimum(self):
+        self.assertEqual(len(self.essay(self.GOOD, self.BAD)['items']), verify.MIN_ITEMS)
+
+    def test_the_checker_itself_still_reports_replaced_items_so_the_retry_runs(self):
+        checked = verify.check_essays(S, [dict(ESSAY, items=[self.GOOD, self.BAD, self.OTHER])], 3)[0]
+        items, replaced = verify.essay_stats({'essays': checked})
+        self.assertEqual(items, 3)
+        self.assertGreaterEqual(replaced, 1)
+
+    def test_the_composed_answer_does_not_repeat_it(self):
+        essay = self.essay(self.GOOD, self.BAD, self.OTHER)
+        answer = verify.compose_answers({'essays': [essay]})[0]['essays'][0]['answer']['text']
+        self.assertEqual(answer.count('훈민정음'), 1)
 
 
 class CopyRetryTest(unittest.TestCase):

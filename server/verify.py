@@ -30,6 +30,7 @@ MAX_REFS = 4
 MAX_POINT_LENGTH = 130
 MAX_ANSWER_LENGTH, MAX_ANSWER_REFS = 300, 6     # 서술형 모범 답안 한 문단
 MAX_TITLE_LENGTH = 40
+MAX_TITLE_LENGTH_EN = 60      # 영어 질문형 제목("What is usability evaluation and its types?" 42자)이 40자 한도에 걸려 첫 이름표로 바뀌던 것을 막는다
 MAX_QUESTION_LENGTH = 160
 ESSAY_TYPES = ('explain', 'compare', 'argument', 'process')
 # O/X 판단 문제의 최대 개수: (이 길이까지, 개수)
@@ -642,6 +643,16 @@ def _kind(value, points):
     return kind
 
 
+def _compare_title(points):
+    """비교 묶음의 제목: 이름표를 "A · B · C"로 잇는다(길이 안에서 최대 4개). 둘 이상 들어가지 않으면 빈 문자열. 상위 개념이 첫 이름표인 묶음도 있어 "vs"처럼 대립으로 읽히는 말은 쓰지 않는다."""
+    names = []
+    for point in points:
+        label = point.get('label')
+        if label and label not in names and len(' · '.join(names + [label])) <= MAX_TITLE_LENGTH and len(names) < 4:
+            names.append(label)
+    return ' · '.join(names) if len(names) >= 2 else ''
+
+
 def check_notes(sentences, value, limit):
     document = ' '.join(sentences)
     out, rejected, used = [], [], set()
@@ -655,12 +666,15 @@ def check_notes(sentences, value, limit):
             continue
         used.update(p['text'] for p in points)
         title = _clean(block.get('title'))
-        if len(title) > MAX_TITLE_LENGTH or _outside(title, document, titled=True):
+        if len(title) > (MAX_TITLE_LENGTH_EN if meaning.is_english(title) else MAX_TITLE_LENGTH) or _outside(title, document, titled=True):
             title = ''
-        # 제목이 걸러져 비면 첫 항목의 이름표(자료의 용어로 확인된 것)를 제목으로 쓴다
+        kind = _kind(block.get('kind'), points)
+        # 제목이 걸러져 비면 이름표(자료의 용어로 확인된 것)로 제목을 만든다. 비교 묶음은 첫 이름표 하나만 쓰면 한 가지만 다루는 것처럼 보이므로 비교 대상을 함께 쓴다
+        if not title and kind == 'compare':
+            title = _compare_title(points)
         if not title and points and points[0].get('label') and block.get('kind') != 'steps':
             title = points[0]['label']
-        item = {'title': title, 'kind': _kind(block.get('kind'), points), 'points': points}
+        item = {'title': title, 'kind': kind, 'points': points}
         summary = _summary(sentences, block.get('summary'), pool, more_refs=[n for p in _list(block.get('points')) if isinstance(p, dict) for n in _list(p.get('refs'))])
         if summary:
             item['summary'] = summary
@@ -696,6 +710,26 @@ def check_answer(sentences, value, pool=(), why=None):
     if problem:
         return drop(problem)
     return {'text': text, 'sources': [sentences[i - 1] for i in refs]}
+
+
+RESTATED_ITEM = 0.8     # 원문으로 바뀐 항목이 다른 항목에 이만큼 들어 있으면 같은 내용을 두 번 묻는 것이다 (겹침 0.85 이상이 중복, 다른 내용은 0.65 이하)
+
+
+def _contained(a, b):
+    """짧은 쪽 글이 긴 쪽 글에 얼마나 들어 있는지 0~1 (글자 두 개씩 묶어 잰다)."""
+    x, y = _bigrams(a), _bigrams(b)
+    return len(x & y) / min(len(x), len(y)) if x and y else 0.0
+
+
+def drop_restated_items(items):
+    """
+    AI가 쓴 채점 항목이 원문 확인에서 걸려 원문 문장으로 바뀌었는데 같은 내용의 AI 항목이 따로 있으면, 원문으로 바뀐 쪽을 뺀다.
+    (둘이 남으면 같은 말이 두 번 나오고, 이어 붙인 모범 답안에도 되풀이된다.) 항목이 MIN_ITEMS 아래로 줄면 그대로 둔다.
+    """
+    kept = [item for item in items
+            if not item.get('verbatim') or not any(_contained(item['text'], other['text']) >= RESTATED_ITEM
+                                                   for other in items if other is not item and not other.get('verbatim'))]
+    return kept if len(kept) >= MIN_ITEMS else items
 
 
 def check_essays(sentences, value, limit):
@@ -1532,7 +1566,7 @@ def strip_cites(text):
 
 def tidy(result):
     """
-    화면에 보이는 글(문제, 진술, 질문, 채점 항목, 모범 답안, 정리)에서 인용 번호를 지우고,
+    화면에 보이는 글(문제, 진술, 질문, 채점 항목, 모범 답안, 정리)에서 인용 번호를 지우고, 같은 말을 되풀이하는 채점 항목(drop_restated_items)을 빼고,
     물음표로 끝나는 채점 항목(슬라이드의 질문을 그대로 옮긴 것)은 뺀다. 답이 아니라 질문이라 채점할 수 없다.
     근거 원문(sentence, sources)은 바꾸지 않는다.
     """
@@ -1544,6 +1578,7 @@ def tidy(result):
         kept = [i for i in items if item_ok(i)]
         if len(kept) >= MIN_ITEMS:
             items = kept
+        items = drop_restated_items(items)      # 재시도로 고칠 기회가 지난 뒤에만 뺀다 (원문으로 바뀐 항목은 재시도의 신호다)
         out = dict(essay, question=strip_cites(essay['question']), items=items)
         if isinstance(essay.get('answer'), dict):
             out['answer'] = dict(essay['answer'], text=strip_cites(essay['answer'].get('text')))
