@@ -5,6 +5,7 @@
 서버가 원문 확인(server/verify.py)을 이미 통과시킨 것만 담는다. 받은 결과는 JSON 파일(--from 폴더)로 두고 이 도구가 한 파일로 묶는다.
 
   python tools/build_sample_more.py --from <out_0.json ... out_4.json 이 있는 폴더>
+  python tools/build_sample_more.py --trim             이미 만든 sample-more.js 를 앱이 지금 만드는 개수와 종류에 맞게 자른다
   python tools/build_sample_more.py --add <단원.json>     이미 만든 sample-more.js 에 단원 하나를 더하거나(같은 단원이면 바꾼다) 한다
                                                       단원.json 은 {subject, unit, material, result} 꼴. AI 보충 설명과 심화 서술형(supplement)도 함께 담는다
 """
@@ -16,7 +17,12 @@ ROOT = Path(__file__).resolve().parent.parent
 TARGET = ROOT / 'public' / 'sample-more.js'
 KEYS = ['headlines', 'notes', 'essays', 'judges', 'quiz', 'maths', 'explains']
 # 사람이 읽고 뺀 약한 빈칸. 정답이 문장 속 말로 짐작되거나("주의를 기울인"), 뜻이 분명하지 않거나("최소한"), 같은 문장에서 두 번 묻는 것
-DROP_QUIZ = {('기억의 종류', '인출'), ('기억의 종류', '주의'), ('탄력성과 소비자 잉여', '최소한')}
+DROP_QUIZ = {('기억의 종류', '인출'), ('기억의 종류', '주의'), ('탄력성과 소비자 잉여', '최소한'),
+             ('경사하강법과 학습률', '학습률'),      # "여기서 η는 ____" 앞 글 없이는 무엇을 묻는지 모른다
+             ('기억의 종류', '점화')}               # 절차기억 빈칸과 같은 문장
+# 사람이 읽고 뺀 O/X. 바로 옆 진술과 거의 같은 것
+DROP_JUDGE = {('경사하강법과 학습률', '학습률이 너무 작으면 손실이 안정적으로 줄지 못하고 발산한다.'),
+              ('경사하강법과 학습률', '같은 손실에서 η = 1 이면 w는 부호만 바뀌어 최솟값 주변을 오가고, η가 1보다 작으면 w의 크기가 계속 커져 발산한다.')}  # "같은 손실" 앞 예시에 기댄다
 
 
 def unit_of(d):
@@ -39,7 +45,28 @@ def write(units):
     print('만들었다:', TARGET, len(units), '개 단원')
 
 
+def trim(unit):
+    """앱이 지금 처음에 만드는 것과 같게 자른다: 계산 문제·AI 보충 설명·심화 서술형은 빼고, 서술형·O/X·빈칸은 상한까지만 둔다."""
+    sys.path.insert(0, str(ROOT))
+    from server import verify
+    sentences = verify.split_sentences(unit['material'])
+    g = dict(unit['generated'])
+    g['maths'] = []
+    g.pop('explains', None)
+    g['quiz'] = [q for q in g['quiz'] if (unit['unit'], q['answer']) not in DROP_QUIZ]
+    g['judges'] = [j for j in g['judges'] if (unit['unit'], j['text']) not in DROP_JUDGE]
+    g['essays'] = [e for e in g['essays'] if not e.get('supplement')][:verify.review_limits(sentences)[1]]
+    g['judges'] = g['judges'][:verify.judge_limit(sentences)]
+    room = verify.limits(sentences)[1] - len(g['essays']) - len(g['judges'])
+    g['quiz'] = g['quiz'][:max(room, 0)]
+    return dict(unit, generated=g)
+
+
 def main():
+    if '--trim' in sys.argv:
+        text = TARGET.read_text(encoding='utf-8')
+        units = json.loads(text[text.index('[', text.index('window.RecourseSamples')):text.rindex(']') + 1])
+        return write([trim(u) for u in units])
     if '--add' in sys.argv:
         new = unit_of(json.loads(Path(sys.argv[sys.argv.index('--add') + 1]).read_text(encoding='utf-8')))
         text = TARGET.read_text(encoding='utf-8')

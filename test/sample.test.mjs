@@ -9,7 +9,7 @@ const S = globalThis.RecourseSample;
 
 test('샘플은 네 가지 문제 종류와 정리를 모두 담는다', () => {
     const g = S.generated;
-    assert.ok(g.notes.length >= 3 && g.essays.length >= 3 && g.judges.length >= 5 && g.quiz.length >= 6);
+    assert.ok(g.notes.length >= 3 && g.essays.length >= 3 && g.judges.length >= 4 && g.quiz.length >= 4);
     assert.equal(S.subject, '미시경제학');
     assert.ok(S.unit);
 });
@@ -39,15 +39,12 @@ test('모든 문제의 근거 문장이 샘플 원문에 실제로 있다', () =
     }
 });
 
-test('샘플에는 수식과 계산식이 있는 계산 문제가 들어 있고, 계산식의 값이 정답과 같다', () => {
-    const calcs = H.quiz({ generated: S.generated, material: S.material }).filter((q) => q.kind === 'calc');
-    assert.ok(calcs.length >= 2);
-    for (const q of calcs) {
-        assert.ok(S.material.includes(q.formula), q.formula);
-        // 식을 다시 계산해 본다 (식은 숫자와 + - * / 만 쓴다)
-        assert.ok(/^[-+*/ ().\d]+$/.test(q.expr), q.expr);
-        const v = Function('"use strict"; return (' + q.expr + ')')();
-        assert.ok(Math.abs(v - q.value) < 1e-9, q.expr);
-        assert.equal(String(v), q.answer);
+test('샘플에는 지금 앱이 만들지 않는 계산 문제와 AI 보충 설명이 없다', async () => {
+    await import('../public/sample-more.js');
+    for (const u of [S].concat(globalThis.RecourseSamples)) {
+        const calcs = H.quiz({ generated: u.generated, material: u.material }).filter((q) => q.kind === 'calc');
+        assert.equal(calcs.length, 0, u.unit);
+        assert.ok(!(u.generated.explains || []).length, u.unit);
+        assert.ok(!u.generated.essays.some((e) => e.supplement), u.unit);
     }
 });

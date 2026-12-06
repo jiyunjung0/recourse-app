@@ -434,9 +434,6 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .ug-parts > * + * { border-top: 1px solid var(--line); }
 
 /* 이 문제 빼기 */
-.dismiss { margin-top: 6px; }
-.dismiss-list { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
-.dismiss-list .note { flex-basis: 100%; margin: 0; }
 
 /* 서술형 AI 첨삭 */
 .e-ai-bar { margin: 10px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
@@ -684,3 +681,11 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .explain-text { font-size: 0.92rem; line-height: 1.7; margin: 0 0 6px; color: var(--ink); word-break: keep-all; }
 .explain-src-toggle { background: none; border: 0; padding: 4px 0; min-height: 32px; font: inherit; font-size: 0.78rem; font-weight: 700; color: var(--sub); text-decoration: underline; cursor: pointer; }
 .e-supp { margin-left: 8px; font-weight: 700; color: var(--sub); }
+/* 단원 화면: 정리 보기 · 문제 다시 보기 */
+.made-actions { display: flex; gap: 8px; margin-top: 12px; }
+.made-actions .btn { flex: 1; }
+.q-card .p-q { margin: 4px 0 6px; font-size: 1rem; line-height: 1.6; }
+.q-toggle { display: block; padding-left: 0; text-align: left; }
+.q-answer { margin-top: 6px; }
+.q-ans { font-weight: 800; margin: 0 0 6px; }
+.q-items { margin: 4px 0 0; padding-left: 18px; font-size: 0.9rem; }
