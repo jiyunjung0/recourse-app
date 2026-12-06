@@ -875,6 +875,17 @@ _FLIPS = [('작으면', '크면'), ('크면', '작으면'), ('작은', '큰'), (
           ('양수', '음수'), ('음수', '양수')]
 
 
+# 영어 문장용. meaning.py 의 영어 반대말 묶음(_EN_PAIRS)에 있는 쌍만 둬서, 바꾼 글을 확인 규칙이 어긋남으로 알아볼 수 있게 한다
+_EN_FLIPS = [('increase', 'decrease'), ('increases', 'decreases'), ('increased', 'decreased'), ('increasing', 'decreasing'),
+             ('decrease', 'increase'), ('decreases', 'increases'), ('decreased', 'increased'), ('decreasing', 'increasing'),
+             ('higher', 'lower'), ('lower', 'higher'), ('faster', 'slower'), ('slower', 'faster'), ('larger', 'smaller'), ('smaller', 'larger'),
+             ('stronger', 'weaker'), ('weaker', 'stronger'), ('maximum', 'minimum'), ('minimum', 'maximum'), ('maximize', 'minimize'), ('minimize', 'maximize'),
+             ('before', 'after'), ('after', 'before'), ('high', 'low'), ('low', 'high'), ('fast', 'slow'), ('slow', 'fast'),
+             ('large', 'small'), ('small', 'large'), ('many', 'few'), ('few', 'many'), ('strong', 'weak'), ('weak', 'strong'),
+             ('internal', 'external'), ('external', 'internal'), ('static', 'dynamic'), ('dynamic', 'static'),
+             ('supervised', 'unsupervised'), ('direct', 'indirect')]
+
+
 def _flipped(sentence):
     """문장의 말 하나를 반대로 바꾼 글들 (바꿀 말이 없으면 빈 목록)"""
     out = []
@@ -882,7 +893,52 @@ def _flipped(sentence):
         found = re.search('(?<![가-힣])' + before, sentence)
         if found:
             out.append(sentence[:found.start()] + after + sentence[found.end():])
+    if meaning.is_english(sentence) and not meaning._EN_NEGATION.search(sentence):
+        # 반대로 바꿀 말이 하나뿐인 문장만 바꾼다 (둘 이상이면 어느 쪽이 뜻의 중심인지 알 수 없다). "high-level" 같은 붙임말은 건드리지 않는다
+        found = [(m, after) for before, after in _EN_FLIPS for m in re.finditer(r'(?<![A-Za-z\-])' + before + r'(?![A-Za-z\-])', sentence, re.I)]
+        if len(found) == 1:
+            m, after = found[0]
+            word = m.group(0)
+            after = after.capitalize() if word[0].isupper() else after
+            out.append(sentence[:m.start()] + after + sentence[m.end():])
     return out
+
+
+# 양을 나타내는 숫자만 바꾼다 (뒤에 단위가 붙은 것). 목록 번호, 각주·인용 번호, 쪽 번호를 바꾸면 뜻 없는 문제가 된다
+_UNIT = r'(?=\s?(?:%|배|개|번|회|가지|명|단계|차원|층|비트|바이트|분|초|시간|년간|일간|-?bits?\b|-?bytes?\b|x\b|×|times\b|steps\b|layers\b|dimensions\b|ms\b|[KMGT]B\b))'
+_NUM_TOKEN = re.compile(r'(?<![A-Za-z_.\-/^\d\[(])(\d+(?:\.\d+)?)' + _UNIT)
+_CLAUSE_VERB = re.compile(r'\b(?:is|are|was|were|has|have|had|can|could|will|would|must|should|may|does|do|means?|requires?|uses?|contains?|needs?|allows?|makes?|gives?|takes?|leads?|causes?|increases?|decreases?|reduces?|depends?|computes?|learns?|produces?|stores?|shows?|helps?|provides?|represents?|consists?|include[sd]?|enables?|prevents?|solves?|applies|applied|measures?)\b', re.I)
+
+
+def claim_like(sentence):
+    """O/X의 진술로 쓸 만한, 끝맺은 한 문장인가. 슬라이드 제목, "항목: 설명" 꼴, 끊긴 조각은 아니다."""
+    text = sentence.strip()
+    if len(text) < 20 or not re.match(r'[A-Za-z0-9가-힣"\'“‘(]', text) or text.startswith('[') or _DANGLING_END.search(text):
+        return False
+    if meaning.is_english(text):
+        words = re.findall(r"[A-Za-z][A-Za-z\-']*", text)
+        return (len(words) >= 6 and not text.endswith((':', ',', ';')) and ':' not in text[:30] and not re.match(r'(?:to|how to)\b', text, re.I)
+                and not re.search(r'\b(?:be|being|been)$', text, re.I) and bool(_CLAUSE_VERB.search(' '.join(words[1:]))))
+    return bool(_TERMINATED.search(text))
+
+
+def change_number(sentence):
+    """숫자가 하나뿐인 문장의 그 숫자를 다른 값으로 바꾼 글. 연도, 변수 이름 속 숫자, 거듭제곱은 바꾸지 않는다. 없으면 None."""
+    if re.search(r'[$\\_^=<>≤≥←→]', sentence):
+        return None
+    found = list(_NUM_TOKEN.finditer(sentence))
+    if len(found) != 1 or len(set(re.findall(r'\d+(?:\.\d+)?', sentence))) != 1:
+        return None
+    m = found[0]
+    text = m.group(1)
+    value = float(text)
+    if value == 0 or 1900 <= value <= 2100:
+        return None
+    if '.' in text:
+        new = format(value * 2, '.%df' % len(text.split('.')[1]))
+    else:
+        new = str(int(value) + 1 if value < 10 else int(value) * 2)
+    return sentence[:m.start()] + new + sentence[m.end():]
 
 
 _INEQUALITY = re.compile(r'\\(le|ge)q?(?![A-Za-z])|[≤≥]')
@@ -938,7 +994,7 @@ def add_code_judges(result, sentences):
         if len(judges) >= limit or count(False) >= (limit + 1) // 2:
             break
         ref = index.get(source)
-        if not ref or ref in seen:
+        if not ref or ref in seen or not claim_like(source):
             continue
         for statement in _flipped(source):
             judge, _reason = check_judge(sentences, {'ref': ref, 'statement': statement, 'truth': False}, seen)
@@ -946,11 +1002,22 @@ def add_code_judges(result, sentences):
                 judges.append(dict(judge, by='code'))
                 added += 1
                 break
+    # 숫자가 하나뿐인 문장은 숫자를 바꾸면 틀린 진술이 된다 (원문 확인이 "원문에 없는 숫자"로 알아본다)
+    for source in sources:
+        if len(judges) >= limit or count(False) >= (limit + 1) // 2:
+            break
+        ref = index.get(source)
+        statement = change_number(source) if ref and ref not in seen and claim_like(source) else None
+        if statement:
+            judge, _reason = check_judge(sentences, {'ref': ref, 'statement': statement, 'truth': False}, seen)
+            if judge:
+                judges.append(dict(judge, by='code'))
+                added += 1
     for source in sources:
         if len(judges) >= limit or count(True) >= count(False) - 1:
             break
         ref = index.get(source)
-        if ref and ref not in seen and len(source) <= MAX_STATEMENT_LENGTH and not has_loose_symbol(source):
+        if ref and ref not in seen and len(source) <= MAX_STATEMENT_LENGTH and not has_loose_symbol(source) and claim_like(source):
             seen.add(ref)
             judges.append({'text': source, 'truth': True, 'sentence': source, 'by': 'code'})
             added += 1
@@ -1219,6 +1286,34 @@ def apply_review(explains, essays, flagged):
     kept_e = [e for n, e in enumerate(explains, 1) if f'E{n}' not in bad]
     kept_q = [q for n, q in enumerate(essays, 1) if f'Q{n}' not in bad]
     return kept_e, kept_q, [f'{k}: {v}' for k, v in bad.items()]
+
+
+COMPOSED_LIMIT = 420      # 채점 항목을 이어 쓴 모범 답안의 최대 글자 수
+
+
+def compose_answers(result):
+    """
+    AI가 쓴 모범 답안이 원문 확인을 통과하지 못한 서술형에는, 이미 원문 확인을 통과한 채점 항목을 차례로 이어 붙여 답안을 대신 만든다.
+    새로 쓴 말이 없으므로 틀릴 일이 없고, 화면에 '채점 항목을 이은 것'이라고 표시하게 composed=True 로 둔다. (결과, 만든 수)
+    """
+    essays, made = [], 0
+    for essay in result.get('essays', []):
+        if 'answer' in essay or len(essay.get('items', [])) < MIN_ITEMS:
+            essays.append(essay)
+            continue
+        texts, sources = [], []
+        for item in essay['items']:
+            text = item['text'].strip()
+            if texts and len(' '.join(texts + [text])) > COMPOSED_LIMIT:
+                break
+            texts.append(text)
+            sources.extend(s for s in item['sources'] if s not in sources)
+        if len(texts) < MIN_ITEMS:
+            essays.append(essay)
+            continue
+        essays.append(dict(essay, answer={'text': ' '.join(texts), 'sources': sources[:MAX_ANSWER_REFS], 'composed': True}))
+        made += 1
+    return dict(result, essays=essays), made
 
 
 def top_up(result, sentences):

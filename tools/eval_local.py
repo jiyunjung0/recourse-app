@@ -90,8 +90,9 @@ def report(name, result):
     lines = [f'##### {name}  ok={result.get("ok")} mode={result.get("mode")} model={result.get("model")} 시간={result.get("ms", 0) / 1000:.0f}초 고쳐쓰기={result.get("repaired")}']
     counts = {k: len(result.get(k, [])) for k in ('notes', 'essays', 'judges', 'quiz', 'maths', 'explains', 'extra_essays')}
     no_answer = sum('answer' not in e for e in result.get('essays', []))
+    composed = sum(bool((e.get('answer') or {}).get('composed')) for e in result.get('essays', []))
     no_summary = sum('summary' not in n for n in result.get('notes', []))
-    lines.append(f'개수 {counts} | 모범답안 없는 서술형 {no_answer} | 요약 없는 정리 {no_summary} | 정리 문장 중 원문 복사 {result.get("note_copied")}/{result.get("note_points")}')
+    lines.append(f'개수 {counts} | 모범답안 없는 서술형 {no_answer} (항목을 이어 만든 것 {composed}) | 요약 없는 정리 {no_summary} | 정리 문장 중 원문 복사 {result.get("note_copied")}/{result.get("note_points")}')
     rejected = {k: len(v) for k, v in (result.get('rejected') or {}).items()}
     lines.append(f'버려진 것 {rejected}')
     for key, reasons in (result.get('rejected') or {}).items():

@@ -1809,6 +1809,53 @@ class MathProblemTest(unittest.TestCase):
             generator.parse_math('아무것도 없다')
 
 
+class ComposedAnswerAndCodeJudgeTests(unittest.TestCase):
+    def essay(self, **change):
+        item = lambda text, source: {'text': text, 'sources': [source]}
+        e = {'type': 'explain', 'question': '왜 그런가?', 'items': [item('첫째 항목이다.', '원문 하나.'), item('둘째 항목이다.', '원문 둘.')]}
+        e.update(change)
+        return e
+
+    def test_essay_without_answer_gets_items_joined_and_marked(self):
+        out, made = verify.compose_answers({'essays': [self.essay()]})
+        answer = out['essays'][0]['answer']
+        self.assertEqual(made, 1)
+        self.assertEqual(answer['text'], '첫째 항목이다. 둘째 항목이다.')
+        self.assertEqual(answer['sources'], ['원문 하나.', '원문 둘.'])
+        self.assertTrue(answer['composed'])
+
+    def test_existing_answer_is_kept(self):
+        mine = {'text': '직접 쓴 답안이다. ' * 3, 'sources': ['원문 하나.']}
+        out, made = verify.compose_answers({'essays': [self.essay(answer=mine)]})
+        self.assertEqual((made, out['essays'][0]['answer']), (0, mine))
+
+    def test_composed_answer_stays_within_the_limit(self):
+        long_items = [{'text': '가' * 130, 'sources': ['원문 %d.' % i]} for i in range(6)]
+        out, _ = verify.compose_answers({'essays': [self.essay(items=long_items)]})
+        self.assertLessEqual(len(out['essays'][0]['answer']['text']), verify.COMPOSED_LIMIT)
+
+    def test_english_sentence_with_one_flippable_word_is_flipped(self):
+        self.assertEqual(verify._flipped('Training requires much more memory as the model size increases.'),
+                         ['Training requires much more memory as the model size decreases.'])
+        self.assertEqual(verify._flipped('The loss is higher when the rate is large and high.'), [])      # 바꿀 말이 둘 이상
+        self.assertEqual(verify._flipped('The model does not increase memory use at all times.'), [])      # 부정이 있으면 뒤집어도 틀린 말이 아니다
+        self.assertEqual(verify._flipped('A high-level API hides every detail from the user.'), [])      # 붙임말은 건드리지 않는다
+
+    def test_number_change_only_for_quantities(self):
+        self.assertEqual(verify.change_number('가중치를 8비트로 저장하면 저장 공간이 줄어든다.'), '가중치를 9비트로 저장하면 저장 공간이 줄어든다.')
+        self.assertEqual(verify.change_number('학습률은 10%로 시작한다.'), '학습률은 20%로 시작한다.')
+        for text in ['(2) 의식적인 정신 사건은 물리적 결과를 갖는다.', 'Transformer[1] is a DNN architecture with attention.', '2017년에 처음 나온 구조이다.',
+                     '첫째와 둘째 숫자 3개와 5개를 비교한다.', 'w를 w1로 갱신한다.']:
+            self.assertIsNone(verify.change_number(text), text)
+
+    def test_claim_like_rejects_titles_and_fragments(self):
+        self.assertTrue(verify.claim_like('Training requires much more memory as the model grows!'))
+        self.assertTrue(verify.claim_like('합집합의 확률은 각 사건 확률의 합보다 작거나 같다.'))
+        for text in ['Key idea: look-up table with word embeddings', 'To prevent gradient vanishing problem with many layers',
+                     'If all weights are stored with 8-bit numbers, the total storage will be', '합집합의 확률은', '[...] 하지만 그는 받아들일 준비가 되어 있지 않았다.']:
+            self.assertFalse(verify.claim_like(text), text)
+
+
 
 if __name__ == '__main__':
     unittest.main()

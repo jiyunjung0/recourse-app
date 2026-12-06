@@ -2106,7 +2106,7 @@
         check.appendChild(ul);
         if (q.model && q.model.text) {
             var model = el('div', 'e-model');
-            model.appendChild(el('p', 'e-model-h', '모범 답안'));
+            model.appendChild(el('p', 'e-model-h', q.model.composed ? '모범 답안 (채점 항목을 차례로 이은 것)' : '모범 답안'));
             model.appendChild(el('p', 'e-model-t', q.model.text));
             var modelSrc = sourceLines(q.model.sources || [], material);
             modelSrc.hidden = true;

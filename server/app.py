@@ -351,6 +351,7 @@ def build_course(backends, sentences, material_type, subject, time_budget=None, 
         if result:
             result, gap_added, gap_regions = fill_gaps(backend, result, sentences, material_type, subject, deadline)
             result, repaired = run_repair(backend, result, sentences, subject, deadline)
+            result, composed = verify.compose_answers(result)
             result, code_judges = verify.add_code_judges(result, sentences)
             result, added = verify.top_up(result, sentences)
             total, copied = verify.copy_stats(result)
@@ -369,7 +370,7 @@ def build_course(backends, sentences, material_type, subject, time_budget=None, 
             if pool:
                 pool.shutdown(wait=False)
             result = dict(result, rejected=dict(result['rejected'], maths=rejected_m, enrich=rejected_x))
-            return {'ok': True, 'mode': 'ai', 'model': backend.name, 'attempts': attempts, 'topped_up': added, 'code_judges': code_judges, 'repaired': repaired, 'gap_regions': gap_regions, 'gap_added': gap_added,
+            return {'ok': True, 'mode': 'ai', 'model': backend.name, 'attempts': attempts, 'topped_up': added, 'code_judges': code_judges, 'repaired': repaired, 'composed_answers': composed, 'gap_regions': gap_regions, 'gap_added': gap_added,
                     'note_points': total, 'note_copied': copied, 'maths': maths, 'explains': explains, 'extra_essays': extra,
                     'ms': int((time.monotonic() - started) * 1000), **result}
     return {'ok': True, 'mode': 'kiwi', 'model': '', 'fallback': reason, 'attempts': attempts, 'maths': [], 'explains': [], 'extra_essays': [],
