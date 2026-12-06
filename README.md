@@ -36,13 +36,13 @@ python -m unittest server.test_server
 ```powershell
 npm test
 ```
-(2026-12-06 기준 서버 274개, 웹 157개 통과)
+(2026-12-06 기준 서버 275개, 웹 157개 통과)
 
 ### 환경변수 (서버가 읽는다. 값은 코드와 저장소에 넣지 않는다)
 | 이름 | 필요 | 설명 |
 |---|---|---|
 | `OPEN_ACCESS` | AI를 쓰려면 `1` | 접근 코드 없이 누구나 AI 사용. 한 접속 주소는 1분 15번, 하루 40번 |
-| `ANTHROPIC_API_KEY` | AI를 쓰려면 | Claude API 키. 기본 모델은 `claude-haiku-5-5`, 운영은 `CLAUDE_MODEL=claude-sonnet-5-5` |
+| `ANTHROPIC_API_KEY` | AI를 쓰려면 | Claude API 키. 기본 모델은 `claude-haiku-5-5`이고 운영도 같다(2026-12-06 비용 때문에 Sonnet을 쓰지 않기로 함. 배포 환경에 `CLAUDE_MODEL`이 있으면 지운다) |
 | `CLAUDE_MODEL` | 선택 | 쓸 Claude 모델 |
 | `GEMINI_API_KEY` | 선택 | Claude가 실패할 때 쓰는 무료 Gemini 3.5 Flash-Lite |
 | `HF_TOKEN` | 선택 | Hugging Face Inference API(크레딧이 있어야 한다). 공개 LLM은 Colab에서 직접 돌릴 수도 있다 |
@@ -278,7 +278,7 @@ npx vercel@latest --prod
 | `ANTHROPIC_API_KEY` | (본인 키) | Claude Console에서 만든 키 |
 | `LLM_ORDER` | (선택) | 기본 `claude,gemini,huggingface`. 무료 Gemini를 먼저 쓰려면 `gemini,claude` |
 | `GEMINI_MODEL` | (선택) | 기본 `gemini-3.5-flash-lite` |
-| `CLAUDE_MODEL` | (선택) | 기본 `claude-haiku-5-5`. 서술형 등에서 모자라면 `claude-sonnet-5-5` |
+| `CLAUDE_MODEL` | (선택) | 기본 `claude-haiku-5-5`. 비용 때문에 Sonnet은 쓰지 않는다(그림 읽기도 같은 모델) |
 | `HF_MODEL` | (선택) | 기본 `Qwen/Qwen3.5-9B` |
 | `RECOURSE_ORIGINS` | 화면을 다른 주소(Netlify)에 둘 때 | 서버가 요청을 받을 화면 주소. 쉼표로 구분 |
 | `DAILY_LIMIT`, `DAILY_PER_CLIENT` | (선택) | 기본 400, 40 |

@@ -466,6 +466,9 @@ class KoreanFragmentTest(unittest.TestCase):
         sentences = verify.split_sentences('에너지는 보존된다고 본다.\n에어컨은 전기를 쓰는 기기이다.\n로봇은 사람을 돕는 기계라고 한다.')
         self.assertEqual(len(sentences), 3)
 
+    def test_a_long_fragment_is_dropped_even_as_the_first_line_of_a_page(self):
+        self.assertTrue(verify.is_broken('에도 불구하고 그 입법에 필요한 상당한 기간이 경과하도록 이행하지 아니하는 경우', False, False, is_title=True))
+
     def test_the_title_rule_does_not_apply_to_short_headings(self):
         self.assertFalse(verify.is_broken('에서 보기', False, False, is_title=True))
 

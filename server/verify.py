@@ -146,7 +146,7 @@ def is_broken(part, after_formula, before_formula, is_title=False):
     terminated = bool(_TERMINATED.search(part))
     if english and part[0].islower() and (after_formula or _CONT_START.match(part)):
         return True
-    if not english and _KO_CONT_START.match(part) and not is_title:
+    if not english and _KO_CONT_START.match(part) and (not is_title or len(part) >= 20):      # 쪽의 첫 줄이어도 긴 줄은 제목이 아니라 앞 쪽에서 넘어온 문장 조각이다
         return True
     if english and not terminated and _DANGLING_END.search(part):
         return True
