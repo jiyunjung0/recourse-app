@@ -14,7 +14,7 @@
 4. 휴대폰에서는 브라우저 메뉴의 `홈 화면에 추가`로 설치한다(PWA).
 
 ### 방법 2. 이 컴퓨터에서 실행하기
-필요: Python 3.12. 웹 시험을 돌릴 때만 Node.js 18 이상. 아래 명령은 이 폴더(`recourse_app`)에서 실행한다.
+필요: Python 3.11 이상(배포 서버는 3.12). 웹 시험을 돌릴 때만 Node.js 18 이상. 아래 명령은 이 폴더(`recourse_app`)에서 실행한다.
 ```powershell
 pip install -r requirements.txt
 ```
@@ -34,9 +34,9 @@ python -m uvicorn server.app:create_app_from_env --factory --port 8788
 python -m unittest server.test_server
 ```
 ```powershell
-node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/backup.test.mjs test/headlines.test.mjs test/scenario.test.mjs test/slides.test.mjs test/reviewpack.test.mjs test/noise.test.mjs
+npm test
 ```
-(2026-12-06 기준 서버 229개, 웹 155개 통과)
+(2026-12-06 기준 서버 239개, 웹 155개 통과)
 
 ### 환경변수 (서버가 읽는다. 값은 코드와 저장소에 넣지 않는다)
 | 이름 | 필요 | 설명 |
