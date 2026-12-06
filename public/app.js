@@ -410,18 +410,10 @@
     // 코스 길: 가로로 4칸씩 놓고 줄 끝에서 꺾어 다음 줄로 이어지는 점선. 원 크기로 종류를 나눈다.
     // 단원 복습은 작은 원, 과목 전체 복습은 "전체"가 적힌 큰 원. 크기는 이 두 가지뿐이고 지금 할 복습도 크기를 키우지 않는다.
     // 끝낸 복습은 체크, 지금 할 복습은 색이 찬 원, 맨 끝은 목표일 별.
-    // 작은 물범이 지금 할 복습 옆에 있다. 접어 둔 복습은 "이후 복습" 줄을 눌러 펼친다
+    // 작은 물범이 지금 할 복습 원 위에 있다.
     function coursePath(events, finished, examDate, name, color, expanded, onMore) {
-        var upcoming = events.filter(function (ev) { return ev.state !== 'done'; });
-        var steps = [];
-        if (expanded) {
-            events.forEach(function (ev) { steps.push({ kind: ev.big ? 'big' : 'small', ev: ev }); });
-            if (finished || upcoming.length > 3) steps.push({ kind: 'more', title: '접기', up: true });
-        } else {
-            if (finished) steps.push({ kind: 'done', title: '완료 ' + finished + '번' });
-            upcoming.slice(0, 3).forEach(function (ev) { steps.push({ kind: ev.big ? 'big' : 'small', ev: ev }); });
-            if (upcoming.length > 3) steps.push({ kind: 'more', title: '이후 복습 ' + (upcoming.length - 3) + '번' });
-        }
+        // 가로로 놓으니 접지 않고 모든 복습을 다 보여 준다
+        var steps = events.map(function (ev) { return { kind: ev.big ? 'big' : 'small', ev: ev }; });
         steps.push({ kind: 'goal' });
 
         var W = 340, COLS = 4, COLW = 74, X0 = 59, ROWH = 104, TOP = 62;
