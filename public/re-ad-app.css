@@ -617,6 +617,8 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .app-gear svg { width: 22px; height: 22px; }
 .app-gear:active { background: var(--soft); }
 .tab-dot { position: absolute; top: 5px; left: calc(50% + 8px); width: 9px; height: 9px; border-radius: 50%; background: var(--accent); border: 2px solid var(--card); }
+/* Netlify가 화면 오른쪽 아래에 붙이는 "Powered by Netlify" 배지(iframe)가 아래 탭과 고정 버튼을 가리지 않게 그 위로 올린다. 배지 자체는 그대로 둔다 */
+#nl-badge-frame { bottom: calc(84px + env(safe-area-inset-bottom)) !important; }
 
 /* ---------- 큰 화면(PC): 폰 화면을 늘리지 않고 위쪽 메뉴와 넓은 본문으로 ---------- */
 @media (min-width: 900px) {
