@@ -1095,6 +1095,7 @@
             (date < today ? ' past' : '') + (info.exams.length ? ' exam' : '') + (info.reviews.length ? ' has' : '');
         var cell = button(cls, undefined, function () { pickDate(date); });
         cell.setAttribute('data-date', date);
+        if (info.exams.length) cell.style.setProperty('--sc', subjectColor(info.exams[0].group));
         cell.setAttribute('aria-pressed', String(date === cal.day));
         cell.setAttribute('aria-label', dayText(date, info));
         cell.appendChild(el('span', 'cal-num', label));
