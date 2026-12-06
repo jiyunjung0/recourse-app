@@ -1341,7 +1341,7 @@ class ApiTest(unittest.TestCase):
     def test_second_attempt_can_succeed(self):
         fake = Fake('JSON 아님', GOOD_OUTPUT)
         data = course(self.client(backend=fake))
-        self.assertEqual((data['mode'], data['attempts'], len(fake.calls)), ('ai', 2, 2))
+        self.assertEqual((data['mode'], data['attempts'], len(fake.calls)), ('ai', 2, 3))      # 실패 한 번 + 성공 한 번 + 빈칸 검수 한 번
         self.assertEqual(fake.calls[1][-1]['content'], generator.RETRY_NOTE)
 
     def test_failures_fall_back_to_kiwi(self):
@@ -1674,7 +1674,7 @@ class DeployTest(unittest.TestCase):
         client = self.client([fake], daily_per_client=1)
         self.assertEqual(self.send(client).json()['mode'], 'ai')
         data = self.send(client).json()
-        self.assertEqual((data['mode'], data['fallback'], len(fake.calls)), ('kiwi', 'quota', 1))
+        self.assertEqual((data['mode'], data['fallback'], len(fake.calls)), ('kiwi', 'quota', 2))      # 첫 요청에서 만들기 + 빈칸 검수. 둘째 요청은 AI를 부르지 않는다
 
     def test_one_client_cannot_send_many_at_once(self):
         client = self.client([Named('m', 'S', GOOD_OUTPUT)])
@@ -1853,6 +1853,54 @@ class ComposedAnswerAndCodeJudgeTests(unittest.TestCase):
         self.assertTrue(verify.claim_like('합집합의 확률은 각 사건 확률의 합보다 작거나 같다.'))
         for text in ['Key idea: look-up table with word embeddings', 'To prevent gradient vanishing problem with many layers',
                      'If all weights are stored with 8-bit numbers, the total storage will be', '합집합의 확률은', '[...] 하지만 그는 받아들일 준비가 되어 있지 않았다.']:
+            self.assertFalse(verify.claim_like(text), text)
+
+
+class QualityReviewTests(unittest.TestCase):
+    def result(self):
+        judges = [{'text': '진술 %d입니다 정말로.' % i, 'truth': i % 2 == 0, 'sentence': '원문 %d.' % i} for i in range(4)]
+        quiz = [{'text': '문장 ____ 입니다 %d' % i, 'answer': '답%d' % i, 'sentence': '원문 %d.' % i} for i in range(4)]
+        return {'judges': judges, 'quiz': quiz, 'essays': [], 'notes': []}
+
+    def run_with(self, reply):
+        class Scripted:
+            name = 'scripted'
+            schema_aware = True
+
+            def complete(self, messages, schema=None):
+                if isinstance(reply, Exception):
+                    raise reply
+                return reply
+        return server_app.run_quality(Scripted(), self.result())
+
+    def test_flagged_blanks_are_removed_and_judges_are_left_alone(self):
+        out, reasons = self.run_with('{"flagged": [{"id": "B1", "why": "일반적인 말"}, {"id": "J2", "why": "O/X는 보지 않는다"}]}')
+        self.assertEqual([q['answer'] for q in out['quiz']], ['답1', '답2', '답3'])
+        self.assertEqual(len(out['judges']), 4)
+        self.assertEqual(len(reasons), 1)
+
+    def test_review_cannot_remove_more_than_half(self):
+        out, _ = self.run_with('{"flagged": [{"id": "B1", "why": "a"}, {"id": "B2", "why": "b"}, {"id": "B3", "why": "c"}, {"id": "B4", "why": "d"}]}')
+        self.assertEqual(len(out['quiz']), 2)
+
+    def test_nothing_changes_when_the_review_cannot_run_or_returns_junk(self):
+        for reply in (RuntimeError('x'), '죄송합니다', '{"flagged": [{"id": "Z9", "why": "?"}, "B1"]}'):
+            out, reasons = self.run_with(reply)
+            self.assertEqual((len(out['judges']), len(out['quiz']), reasons), (4, 4, []))
+
+    def test_review_prompt_lists_source_and_answer(self):
+        text = generator.build_quality_messages(self.result()['quiz'])[1]['content']
+        for part in ('B2. 문장 ____ 입니다 1', '정답: 답1', '근거 원문: 원문 3.'):
+            self.assertIn(part, text)
+
+    def test_composed_answer_ends_each_item_with_a_stop(self):
+        item = lambda t: {'text': t, 'sources': ['원문.']}
+        out, _ = verify.compose_answers({'essays': [{'items': [item('첫째 항목이 있다'), item('Second item: ')]}]})
+        self.assertEqual(out['essays'][0]['answer']['text'], '첫째 항목이 있다. Second item.')
+
+    def test_context_dependent_openers_are_not_claims(self):
+        for text in ['But, each step of decoding requires different part of the source sequence', 'This will result in divergence of your network quickly.',
+                     '그래서 후보가 많을수록 더 많은 데이터가 필요하다.']:
             self.assertFalse(verify.claim_like(text), text)
 
 

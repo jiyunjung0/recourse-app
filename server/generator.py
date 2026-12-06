@@ -214,6 +214,27 @@ def build_review_messages(sentences, explains, essays):
     return [{'role': 'system', 'content': REVIEW_SYSTEM}, {'role': 'user', 'content': chr(10).join(lines)}]
 
 
+QUALITY_SYSTEM = """너는 시험 전에 빈칸 문제를 검수하는 교수다. 번호가 붙은 빈칸 문제(B1..)를 받는다. 문제마다 학생이 보지 않는 근거 원문 문장이 함께 있다.
+아래 경우에 문제로 본다.
+- 빈칸에 들어갈 말이 하나로 정해지지 않아 다른 말도 똑같이 맞다
+- 정답이 너무 일반적인 말이라(model, system, 방법 같은) 알아도 공부가 되지 않는다
+- 빈칸이 있는 글이 끊긴 조각이라 무엇을 묻는지 알 수 없다
+- 글만 읽어도 정답이 그대로 드러난다
+분명한 문제만 지적한다. 조금 아쉬운 정도는 지적하지 않는다. 가장 심한 것부터 id와 이유(한 줄)를 낸다. 모두 괜찮으면 빈 목록을 낸다.
+설명 없이 아래 모양의 JSON만 출력한다.
+{"flagged": [{"id": "B1", "why": "..."}]}"""
+
+
+def build_quality_messages(quiz):
+    lines = ['<빈칸>']
+    for i, q in enumerate(quiz, 1):
+        lines.append(f'B{i}. {q["text"]}')
+        lines.append(f'    정답: {q["answer"]}')
+        lines.append(f'    근거 원문: {q["sentence"]}')
+    lines.append('</빈칸>')
+    return [{'role': 'system', 'content': QUALITY_SYSTEM}, {'role': 'user', 'content': chr(10).join(lines)}]
+
+
 def _json_object(text, keys):
     cleaned = re.sub(r'```(?:json)?', '', str(text))
     decoder = json.JSONDecoder()

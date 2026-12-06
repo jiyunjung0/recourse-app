@@ -881,7 +881,7 @@ _EN_FLIPS = [('increase', 'decrease'), ('increases', 'decreases'), ('increased',
              ('higher', 'lower'), ('lower', 'higher'), ('faster', 'slower'), ('slower', 'faster'), ('larger', 'smaller'), ('smaller', 'larger'),
              ('stronger', 'weaker'), ('weaker', 'stronger'), ('maximum', 'minimum'), ('minimum', 'maximum'), ('maximize', 'minimize'), ('minimize', 'maximize'),
              ('before', 'after'), ('after', 'before'), ('high', 'low'), ('low', 'high'), ('fast', 'slow'), ('slow', 'fast'),
-             ('large', 'small'), ('small', 'large'), ('many', 'few'), ('few', 'many'), ('strong', 'weak'), ('weak', 'strong'),
+             ('large', 'small'), ('small', 'large'), ('strong', 'weak'), ('weak', 'strong'),
              ('internal', 'external'), ('external', 'internal'), ('static', 'dynamic'), ('dynamic', 'static'),
              ('supervised', 'unsupervised'), ('direct', 'indirect')]
 
@@ -910,10 +910,16 @@ _NUM_TOKEN = re.compile(r'(?<![A-Za-z_.\-/^\d\[(])(\d+(?:\.\d+)?)' + _UNIT)
 _CLAUSE_VERB = re.compile(r'\b(?:is|are|was|were|has|have|had|can|could|will|would|must|should|may|does|do|means?|requires?|uses?|contains?|needs?|allows?|makes?|gives?|takes?|leads?|causes?|increases?|decreases?|reduces?|depends?|computes?|learns?|produces?|stores?|shows?|helps?|provides?|represents?|consists?|include[sd]?|enables?|prevents?|solves?|applies|applied|measures?)\b', re.I)
 
 
+# 앞 문장이 있어야 뜻이 통하는 글머리 (접속어, 앞을 가리키는 말)
+_NEEDS_CONTEXT = re.compile(r'(?:but|so|and|also|however|therefore|thus|hence|then|this|these|that|it|they|those)\b|(?:그러나|그래서|따라서|하지만|또한|그리고|그러므로|그런데|이는|이것|이러한|이런|그는|그것|그러한)', re.I)
+
+
 def claim_like(sentence):
     """O/X의 진술로 쓸 만한, 끝맺은 한 문장인가. 슬라이드 제목, "항목: 설명" 꼴, 끊긴 조각은 아니다."""
     text = sentence.strip()
     if len(text) < 20 or not re.match(r'[A-Za-z0-9가-힣"\'“‘(]', text) or text.startswith('[') or _DANGLING_END.search(text):
+        return False
+    if _NEEDS_CONTEXT.match(text):
         return False
     if meaning.is_english(text):
         words = re.findall(r"[A-Za-z][A-Za-z\-']*", text)
@@ -1303,7 +1309,9 @@ def compose_answers(result):
             continue
         texts, sources = [], []
         for item in essay['items']:
-            text = item['text'].strip()
+            text = item['text'].strip().rstrip(' :;,')
+            if not re.search(r'[.!?。]["\')\]”’]*$', text):
+                text += '.'
             if texts and len(' '.join(texts + [text])) > COMPOSED_LIMIT:
                 break
             texts.append(text)

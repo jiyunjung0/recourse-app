@@ -283,6 +283,41 @@ def run_math(backend, sentences, formulas, subject, deadline=None):
         return [], ['계산 문제를 만들지 못함']
 
 
+QUALITY_MIN_LEFT = 8       # 초. 남은 시간이 이보다 적으면 빈칸 검수를 하지 않는다
+QUALITY_MAX_SHARE = 0.5    # 검수가 뺄 수 있는 빈칸의 비율 상한. 검수가 지나치게 깐깐해도 문제가 바닥나지 않게
+
+
+def run_quality(backend, result, deadline=None):
+    """
+    빈칸 문제를 같은 모델이 한 번 더 읽고, 정답이 하나로 정해지지 않거나 너무 일반적이거나 글에 그대로 드러나거나 끊긴 조각인 것을 뺀다.
+    개수를 늘리지 않고 질만 올리는 단계다. O/X는 맞고 틀림을 코드가 이미 확인하므로 여기서 다시 보지 않는다
+    (모델에게 맡기니 정답이 맞는 O/X까지 뺐다). 못 하면 이미 확인을 통과한 결과를 그대로 쓴다. (결과, 뺀 이유 목록)
+    """
+    quiz = list(result.get('quiz', []))
+    if not quiz:
+        return result, []
+    if deadline and time.monotonic() > deadline - QUALITY_MIN_LEFT:
+        return result, []
+    try:
+        flagged = _ask(backend, generator.build_quality_messages(quiz), providers.REVIEW_SCHEMA, generator.parse_review)
+    except Exception as error:      # 원문은 로그에 남기지 않는다
+        log.error('빈칸 검수 실패: %s', type(error).__name__)
+        return result, []
+    drop = {}
+    for item in flagged.get('flagged') or []:
+        key = str(item.get('id', '')).strip().upper() if isinstance(item, dict) else ''
+        if key[:1] == 'B' and key[1:].isdigit():
+            drop.setdefault(int(key[1:]), str(item.get('why', ''))[:80])
+    cap = int(len(quiz) * QUALITY_MAX_SHARE)
+    kept, reasons = [], []
+    for n, q in enumerate(quiz, 1):
+        if n in drop and len(reasons) < cap:
+            reasons.append(f'빈칸 검수에서 뺌: {drop[n]}')
+        else:
+            kept.append(q)
+    return dict(result, quiz=kept), reasons
+
+
 ENRICH_MIN_SENTENCES = 6
 ENRICH_MIN_LEFT = 12       # 초. 남은 시간이 이보다 적으면 AI 보충을 하지 않는다
 
@@ -353,6 +388,7 @@ def build_course(backends, sentences, material_type, subject, time_budget=None, 
             result, repaired = run_repair(backend, result, sentences, subject, deadline)
             result, composed = verify.compose_answers(result)
             result, code_judges = verify.add_code_judges(result, sentences)
+            result, dropped_quality = run_quality(backend, result, deadline)
             result, added = verify.top_up(result, sentences)
             total, copied = verify.copy_stats(result)
             if math_job is not None and backend is first[0]:
@@ -369,7 +405,7 @@ def build_course(backends, sentences, material_type, subject, time_budget=None, 
             extra = [e for e in extra if all(verify.similarity(e['question'], q) < 0.6 for q in asked)]
             if pool:
                 pool.shutdown(wait=False)
-            result = dict(result, rejected=dict(result['rejected'], maths=rejected_m, enrich=rejected_x))
+            result = dict(result, rejected=dict(result['rejected'], maths=rejected_m, enrich=rejected_x, quality=dropped_quality))
             return {'ok': True, 'mode': 'ai', 'model': backend.name, 'attempts': attempts, 'topped_up': added, 'code_judges': code_judges, 'repaired': repaired, 'composed_answers': composed, 'gap_regions': gap_regions, 'gap_added': gap_added,
                     'note_points': total, 'note_copied': copied, 'maths': maths, 'explains': explains, 'extra_essays': extra,
                     'ms': int((time.monotonic() - started) * 1000), **result}
