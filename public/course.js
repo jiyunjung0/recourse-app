@@ -8,7 +8,7 @@
     var BASE_POINTS = [0.07, 0.2, 0.43];   // 남은 기간에서의 위치 (자체 설계값)
     var LATE_POINT = 0.7;                  // 뒤쪽이 너무 비면 추가하는 위치
     var MAX_LAST_GAP = 10;                 // 최종 복습 앞의 빈 기간이 이 날수를 넘으면 추가
-    var SESSION_LIMIT = 10;                // 단원 복습(작은 복습)의 문제 수. 읽을거리 한 단원과 함께 10문제 안팎
+    var SESSION_LIMIT = 10;                // 단원 복습(작은 복습)의 문제 수. 빈칸·O/X·서술형을 섞어 한 회차 10문제
     var NEW_LIMIT = 10;                    // 한 회차에 새로 내는 문제의 최대 수
     var REVIEW_ROOM = 4;                   // 새 문제가 많아도 틀린 문제에 남겨 두는 자리
     var FINAL_LIMIT = 10;                  // 단원 복습의 마지막 회차 문제 수
@@ -371,7 +371,7 @@
 
     /*
      그 회차에 낼 문제.
-      - 순서: 지난번에 틀린 문제 -> 새 문제 -> 푼 지 오래된 문제
+      - 순서: 지난번에 틀린 문제 -> 새 문제 -> 푼 지 오래된 문제 (유형은 따로 고르지 않고 섞어서 한 번에 10문제)
       - 새 문제는 남은 학습 회차(최종 제외, 이번 회차 포함)에 나눠, 최종 복습 전에 한 번씩 만나게 한다.
         단, 한 회차에 새 문제는 NEW_LIMIT개까지라 회차가 적고 자료가 많으면 남을 수 있다.
       - 최종 복습은 많이 틀린 문제를 앞에 두고, 남은 새 문제, 그 밖의 문제 순이다.
@@ -388,10 +388,34 @@
         return Math.max(MIN_PER_UNIT, Math.floor(DAILY_BUDGET / dueUnits));
     }
 
+    /*
+     빈칸, O/X, 서술형을 한 줄로 섞는다. 유형마다 원래 순서는 지키고, 개수에 맞춰 고르게 흩어 놓는다
+     (예: 빈칸 6, O/X 2, 서술형 2면 빈칸 사이사이에 O/X와 서술형이 끼어든다).
+    */
+    function kindOf(q) {
+        return q.kind === 'judge' || q.kind === 'essay' || q.kind === 'calc' ? q.kind : 'blank';
+    }
+    function mixKinds(quiz) {
+        var groups = {}, names = [];
+        quiz.forEach(function (q) {
+            var k = kindOf(q);
+            if (!groups[k]) { groups[k] = []; names.push(k); }
+            groups[k].push(q);
+        });
+        if (names.length < 2) return quiz.slice();
+        var slots = [];
+        names.forEach(function (k, g) {
+            var list = groups[k];
+            list.forEach(function (q, i) { slots.push({ q: q, at: (i + 0.5) / list.length, g: g }); });
+        });
+        slots.sort(function (a, b) { return a.at - b.at || a.g - b.g; });
+        return slots.map(function (s) { return s.q; });
+    }
+
     function pickQuestions(quiz, memory, isFinal, learnRounds, chance, cap, finalLimit) {
         memory = memory || {};
         var wrong = [], fresh = [], seen = [];
-        quiz.forEach(function (q, order) {
+        mixKinds(quiz).forEach(function (q, order) {
             var m = memory[questionKey(q)];
             var p = m && chance ? chance(m) : null;
             var x = { q: q, order: order, last: m ? m.last : 0, misses: m ? m.misses : 0, chance: typeof p === 'number' ? p : null };
@@ -413,9 +437,10 @@
         } else {
             var share = Math.ceil(fresh.length / Math.max(1, learnRounds || 1));
             var newCount = Math.min(NEW_LIMIT, Math.max(Math.min(SESSION_LIMIT, fresh.length), share));
-            var size = Math.max(SESSION_LIMIT, newCount + Math.min(wrong.length, REVIEW_ROOM));
-            out = wrong.slice(0, size - newCount).concat(fresh.slice(0, newCount));
-            out = out.concat(seen.slice(0, Math.max(0, size - out.length)));
+            // 한 회차는 SESSION_LIMIT개를 넘기지 않는다. 틀린 문제가 있으면 REVIEW_ROOM개 자리는 남긴다
+            newCount = Math.min(newCount, SESSION_LIMIT - Math.min(wrong.length, REVIEW_ROOM));
+            out = wrong.slice(0, SESSION_LIMIT - newCount).concat(fresh.slice(0, newCount));
+            out = out.concat(seen.slice(0, Math.max(0, SESSION_LIMIT - out.length)));
         }
         if (cap && out.length > cap) out = out.slice(0, cap);
         return out.map(function (x) { return x.q; });

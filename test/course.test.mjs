@@ -160,6 +160,24 @@ test('최종 복습은 틀렸던 적이 많은 문제를 앞에 둔다', () => {
     m = C.recordAnswer(m, QUIZ[25], true, 3);
     assert.equal(C.pickQuestions(QUIZ, m, true)[0].answer, '답25');
 });
+test('틀린 문제가 많아도 한 회차는 10문제를 넘지 않는다', () => {
+    let m = {};
+    QUIZ.slice(0, 10).forEach((q) => { m = C.recordAnswer(m, q, false, 1); });
+    const picked = C.pickQuestions(QUIZ, m, false, 3);
+    assert.equal(picked.length, 10);
+    assert.equal(picked.filter((q) => !m[C.questionKey(q)]).length, 6, '새 문제 6개, 틀린 문제 4개');
+});
+test('빈칸, O/X, 서술형을 따로 묶지 않고 섞어서 10문제를 낸다', () => {
+    const blanks = QUIZ.slice(0, 12);
+    const judges = Array.from({ length: 4 }, (_, i) => ({ kind: 'judge', text: `판단${i}`, answer: 'O', sentence: '' }));
+    const essays = Array.from({ length: 4 }, (_, i) => ({ kind: 'essay', text: `설명${i}`, answer: '', sentence: '' }));
+    const picked = C.pickQuestions(blanks.concat(judges, essays), {}, false, 2);
+    assert.equal(picked.length, 10);
+    const kinds = picked.map((q) => q.kind || 'blank');
+    assert.ok(kinds.includes('judge') && kinds.includes('essay'), kinds.join(','));
+    assert.ok(kinds.slice(0, 5).some((k) => k !== 'blank'), '앞쪽에도 다른 유형이 끼어 있다: ' + kinds.join(','));
+    assert.deepEqual(picked.filter((q) => !q.kind).map((q) => q.answer), ['답0', '답1', '답2', '답3', '답4', '답5'], '유형 안의 순서는 그대로');
+});
 test('진행 순서: 모든 회차는 문제부터 풀고 틀린 부분을 다시 본다. 문제가 없으면 읽기만 한다', () => {
     assert.deepEqual(C.sessionSteps(true), ['quiz', 'reread']);
     assert.deepEqual(C.sessionSteps(false), ['read']);
@@ -182,13 +200,13 @@ function runCourse(total, D, wrongEvery) {
     return rounds;
 }
 test('문제가 적으면 매 회차 전부 낸다', () => assert.deepEqual(runCourse(5, 14).map((r) => r.size), [5, 5, 5, 5]));
-test('일정대로 하면 30문제까지는 최종 복습 전에 모두 한 번씩 만난다', () => {
-    for (const total of [1, 12, 13, 25, 30]) {
+test('일정대로 하면 22문제까지는(틀린 문제가 없으면 30문제까지) 최종 복습 전에 모두 한 번씩 만난다', () => {
+    for (const total of [1, 12, 13, 20, 22, 25, 30]) {
         for (const D of [14, 30, 45]) {
-            for (const wrongEvery of [0, 3, 1]) {
+            for (const wrongEvery of total > 22 ? [0] : [0, 3, 1]) {
                 const rounds = runCourse(total, D, wrongEvery);
                 assert.equal(rounds[rounds.length - 1].unmetBefore, 0, `total=${total} D=${D} wrong=${wrongEvery} ${JSON.stringify(rounds)}`);
-                assert.ok(rounds.every((r) => r.size <= 14), JSON.stringify(rounds));
+                assert.ok(rounds.every((r) => r.size <= 10), JSON.stringify(rounds));
             }
         }
     }
