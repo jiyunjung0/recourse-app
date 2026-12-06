@@ -9,7 +9,7 @@ const H = globalThis.Headlines;
 const NOISE = [
     'y = wx + b', 'L(θ) = −Σ y log ŷ', '∑ᵢ xᵢwᵢ', '2019 2020 2021 5.3 4.1', 'x i w j y k', '∂L/∂w = (ŷ − y) x', 'x = np.array([1, 2])',
     'Prof. Jihoon Kim, PhD', 'Professor Donald Smith', 'Department of Design, Yonsei University', 'IXD 201 Interaction Design', 'Spring 2026',
-    'jihoon@yonsei.ac.kr', 'Lecture 3', 'Thank you!', '© 2026 All rights reserved', '교수 김지훈', '2026학년도 1학기', '연세대학교 디자인학과', 'Questions?', 'Agenda',
+    'professor@univ.example.kr', 'Lecture 3', 'Thank you!', '© 2026 All rights reserved', '교수 김지훈', '2026학년도 1학기', '연세대학교 디자인학과', 'Questions?', 'Agenda',
 ];
 const KEEP = [
     '표본 크기를 4배로 늘리면 표준오차는 절반으로 줄어든다.', 'Prototypes can be low-fidelity, such as paper sketches.', '1) 정의 2) 성질',
@@ -25,7 +25,7 @@ test('내용이 있는 문장은 그대로 둔다 (교수 이름이나 학교가
     for (const line of KEEP) assert.equal(H.isNoise(line), false, line);
 });
 test('문장 나누기는 머리말과 수식 줄을 빼고 나머지를 문장으로 센다', () => {
-    const text = ['Interaction Design Basics', 'Prof. Jihoon Kim, PhD', 'jihoon@yonsei.ac.kr', 'IXD 201', 'y = wx + b', 'L(θ) = −Σ y log ŷ',
+    const text = ['Interaction Design Basics', 'Prof. Jihoon Kim, PhD', 'professor@univ.example.kr', 'IXD 201', 'y = wx + b', 'L(θ) = −Σ y log ŷ',
         'Affordance refers to an attribute of an object that allows people to know how to use it.', 'Thank you'].join('\n');
     assert.deepEqual(H.sentences(text), ['Interaction Design Basics', 'Affordance refers to an attribute of an object that allows people to know how to use it.']);
     const ko = H.quiz({ material: '교수 김지훈\n2026학년도 1학기\n표준오차는 표본평균이 표본마다 얼마나 달라지는지를 나타내는 값이다.\nσ = s / √n' });
