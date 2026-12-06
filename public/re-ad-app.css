@@ -345,8 +345,9 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .note-points li.hit { background: var(--accent-soft); border-radius: 14px; border-top: 0; padding: 10px 12px 4px; margin: 6px -8px; }
 .note-points li.hit .src-lines { background: var(--card); }
 .note-point { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 9px 0; font-size: 0.95rem; font-weight: 600; line-height: 1.8; color: var(--ink); overflow-wrap: anywhere; }
-.note-point[aria-expanded]::after { content: ' ▾'; font-size: 0.72rem; font-weight: 700; color: var(--sub); white-space: nowrap; }
-.note-point[aria-expanded='true']::after { content: ' ▴'; }
+/* 펼치기 표시: 글꼴의 ▾는 작게 그리면 '-'처럼 보여서 테두리로 그린 꺾쇠를 쓴다 */
+.note-point[aria-expanded]::after { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 0 3px 8px; border-right: 2px solid var(--sub); border-bottom: 2px solid var(--sub); transform: rotate(45deg); vertical-align: middle; }
+.note-point[aria-expanded='true']::after { transform: rotate(-135deg); margin-bottom: -1px; }
 .note-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .note-kind { flex: none; font-size: 0.7rem; font-weight: 800; color: var(--on); background: var(--pastel); border-radius: 999px; padding: 1px 9px; }
 .note-summary { display: block; width: 100%; text-align: left; background: var(--accent-soft); border: 0; border-radius: 12px; padding: 9px 12px; margin: 2px 0 6px; font-size: 0.93rem; font-weight: 800; line-height: 1.65; color: var(--ink); }

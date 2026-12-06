@@ -135,7 +135,10 @@ def build():
     # 앱이 처음에 만드는 개수와 같게 자른다 (O/X와 빈칸의 상한). 계산 문제는 지금 앱이 만들지 않으므로 넣지 않는다
     judges = RAW['judges'][:verify.judge_limit(sentences)]
     room = verify.limits(sentences)[1] - len(RAW['essays']) - len(judges)
-    raw = dict(RAW, judges=judges, quizzes=RAW['quizzes'][:room])
+    # O/X로 묻는 문장을 빈칸으로 또 묻지 않는다 (O/X가 빈칸의 답을 보여 준다)
+    judged = {j['ref'] for j in judges}
+    quizzes = [q for q in RAW['quizzes'] if q['sentence_no'] not in judged]
+    raw = dict(RAW, judges=judges, quizzes=quizzes[:room])
     result = verify.verify(sentences, raw)
     rejected = {k: v for k, v in result.pop('rejected').items() if v}
     if rejected or len(result['judges']) != len(raw['judges']) or len(result['quiz']) != len(raw['quizzes']):
@@ -145,6 +148,10 @@ def build():
     if len(result['essays']) != len(RAW['essays']) or any('answer' not in e for e in result['essays']):
         raise SystemExit('서술형이나 모범 답안이 확인에서 떨어졌다')
     result['headlines'] = []
+    # 샘플은 사람이 원문과 맞춰 읽었다. 바꿔 쓴 말("늘어난다"→"증가")까지 "원문에 없는 낱말"로 띄우면 오류처럼 보여 지운다
+    for block in result['notes']:
+        for point in block['points']:
+            point['extra'] = []
     data = {'subject': SUBJECT, 'unit': UNIT, 'material': MATERIAL, 'generated': result}
     return ('/* 샘플 단원. tools/build_sample.py 가 만든다. 직접 고치지 않는다. */\n'
             'window.RecourseSample = ' + json.dumps(data, ensure_ascii=False, indent=1) + ';\n')
