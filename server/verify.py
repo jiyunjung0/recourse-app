@@ -361,7 +361,7 @@ def _label(value, document):
     return label
 
 
-def check_point(sentences, item, pool=()):
+def check_point(sentences, item, pool=(), max_refs=MAX_REFS):
     """
     정리 문장이나 채점 항목 하나. (결과 또는 None, 이유 또는 None)
     근거 번호가 없으면 버린다. 근거는 있는데 문장이 확인을 통과하지 못하면 원문 문장을 대신 쓴다(verbatim).
@@ -369,7 +369,7 @@ def check_point(sentences, item, pool=()):
     if not isinstance(item, dict):
         return None, '형식이 잘못된 항목'
     refs = [n for n in dict.fromkeys(n for n in _list(item.get('refs')) if type(n) is int)
-            if 1 <= n <= len(sentences)][:MAX_REFS]
+            if 1 <= n <= len(sentences)][:max_refs]
     if not refs:
         return None, '근거 문장 없음'
     text = _clean(item.get('text'))
@@ -427,11 +427,17 @@ def _outside(text, document, titled=False):
     return None
 
 
-def _summary(sentences, value, pool=(), why=None):
-    """묶음의 한 문장 결론. 확인을 통과하지 못하면 원문으로 바꾸지 않고 없앤다 (원문 복사는 결론이 아니다)."""
+def _summary(sentences, value, pool=(), why=None, more_refs=()):
+    """
+    묶음의 한 문장 결론. 확인을 통과하지 못하면 원문으로 바꾸지 않고 없앤다 (원문 복사는 결론이 아니다).
+    결론은 묶음 전체를 말하므로, 묶음의 항목들이 근거로 든 문장(more_refs)에 있는 낱말도 쓸 수 있다.
+    """
     if not isinstance(value, dict):
         return None
-    point, reason = check_point(sentences, value, pool)
+    own = [n for n in _list(value.get('refs')) if type(n) is int]
+    extra = [n for n in dict.fromkeys(more_refs) if type(n) is int and n not in own] if own else []      # 근거를 하나도 대지 않은 결론은 그대로 버린다
+    value = dict(value, refs=own[:MAX_REFS] + extra)
+    point, reason = check_point(sentences, value, pool, MAX_REFS + len(extra))
     if reason or not point or len(point['text']) > MAX_SUMMARY_LENGTH:
         if why is not None:
             why.append(reason or '결론이 너무 김')
@@ -471,7 +477,7 @@ def check_notes(sentences, value, limit):
         if not title and points and points[0].get('label') and block.get('kind') != 'steps':
             title = points[0]['label']
         item = {'title': title, 'kind': _kind(block.get('kind'), points), 'points': points}
-        summary = _summary(sentences, block.get('summary'), pool)
+        summary = _summary(sentences, block.get('summary'), pool, more_refs=[n for p in _list(block.get('points')) if isinstance(p, dict) for n in _list(p.get('refs'))])
         if summary:
             item['summary'] = summary
         out.append(item)
@@ -679,7 +685,8 @@ def repair_result(result, sentences, raw):
         if 'summary' in block:
             continue
         pool = _numbers_of(sentences, [s for p in block['points'] for s in p['sources']])
-        summary = _summary(sentences, entry.get('summary'), pool, why)
+        where = {sentence: i for i, sentence in reversed(list(enumerate(sentences, 1)))}
+        summary = _summary(sentences, entry.get('summary'), pool, why, [where[s] for p in block['points'] for s in p['sources'] if s in where])
         if summary:
             notes[entry['no'] - 1] = dict(block, summary=summary)
             added['summaries'] += 1
