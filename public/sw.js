@@ -1,6 +1,6 @@
 /* 리코스 서비스 워커: 앱 화면(껍데기)을 캐시해 오프라인에서도 열리게 합니다.
    구글 시트(Apps Script) 같은 다른 도메인 요청과 POST는 건드리지 않습니다. */
-var CACHE = 'recourse-app-v93';
+var CACHE = 'recourse-app-v94';
 var SHELL = [
   './', 'index.html', 're-ad-app.css', 'config.js', 'tex.js', 'mascot.js', 'api.js', 'headlines.js', 'slides.js', 'vendor/compromise-two.mjs', 'runner.js', 'pwa.js', 'pdf-import.js', 'course.js', 'recall.js', 'server.js', 'backup.js', 'sample-data.js', 'sample-more.js', 'app.js',
   'manifest.webmanifest', 'icons/cosmo.svg', 'icons/cosmo-black.svg', 'icons/icon-192.png', 'icons/icon-512.png'

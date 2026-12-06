@@ -2022,6 +2022,9 @@ class SlideCleanupTest(unittest.TestCase):
         self.assertNotIn('이공계 자료', generator.build_messages(concept, 'formula', 'LLM')[0]['content'])
         math = verify.split_sentences('The update rule is w ← w − η∇L for each step.\nThe loss decreases when η < 2/h holds for the curvature h.')
         self.assertIn('이공계 자료', generator.build_messages(math, 'formula', '기계학습')[0]['content'])
+        # 화면에서 유형을 고르지 않으므로(늘 concept) 식이 있는 글이면 저절로 공식 지시가 붙는다
+        self.assertIn('이공계 자료', generator.build_messages(math, 'concept', '기계학습')[0]['content'])
+        self.assertNotIn('이공계 자료', generator.build_messages(concept, 'concept', 'LLM')[0]['content'])
 
 
 

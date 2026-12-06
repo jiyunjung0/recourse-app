@@ -2,7 +2,7 @@
  리코스 앱 화면.
  일정과 회차별 자료를 고르는 규칙은 course.js에 있고, 여기서는 화면과 저장만 다룬다.
  자료와 진행 상태는 이 기기(localStorage)에 저장한다.
- 자료를 추가할 때 FastAPI 서버(server.js)가 연결되어 있으면 서버에서 만들고, 아니면 브라우저의 규칙 방식으로 만든다.
+ 자료를 추가할 때 FastAPI 서버(server.js)의 AI로 만든다. AI로 만들지 못하면 복습 일정만 잡고, 단원에서 다시 만들게 한다(규칙 방식의 낮은 품질 문제는 내지 않는다).
 */
 (function () {
     if (!window.ReadAd || !window.Headlines || !window.Course) return;
@@ -2689,9 +2689,8 @@
     // 쓰다 만 입력은 이 기기에 두었다가 다시 연다 (다른 앱에서 노트를 복사하는 동안 화면이 닫혀도 남게)
     var DRAFT_KEY = 'recourse_draft';
     function saveDraft() {
-        var type = document.querySelector('input[name="aType"]:checked');
         if (unitTarget) return;     // 단원 추가 화면의 입력은 새 코스 초안과 섞지 않는다
-        var draft = { subject: $('aSubject').value, exam: examInput.value, type: type ? type.value : '', unit: $('aUnit').value, material: $('aMaterial').value };
+        var draft = { subject: $('aSubject').value, exam: examInput.value, unit: $('aUnit').value, material: $('aMaterial').value };
         try {
             if (draft.subject || draft.exam || draft.material) localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
             else localStorage.removeItem(DRAFT_KEY);
@@ -2703,8 +2702,6 @@
         if (!draft || !(draft.subject || draft.material)) return;
         $('aSubject').value = String(draft.subject || '').slice(0, 40);
         if (!validExam(draft.exam)) examInput.value = draft.exam;
-        var type = document.querySelector('input[name="aType"][value="' + String(draft.type).replace(/[^a-z]/g, '') + '"]');
-        if (type) type.checked = true;
         $('aUnit').value = String(draft.unit || '').slice(0, 30);
         $('aMaterial').value = String(draft.material || '').slice(0, MAX_TEXT);
         $('draftBar').hidden = false;
@@ -2761,8 +2758,6 @@
         addFrom = from || '';
         $('aSubject').value = sub.name;
         examInput.value = sub.exam_date;
-        var type = document.querySelector('input[name="aType"][value="' + sub.type + '"]');
-        if (type) type.checked = true;
         setUnitMode(true);
         setAddCrumb(sub.name);
         setStep(2);
@@ -3010,7 +3005,7 @@
 
     // 코스를 만들 때 무엇이 어디로 가는지 알려 준다
     function aiNote(state) {
-        if (state.backend !== 'ai') return '연결한 서버에 AI 모델이 없어 형태소 분석으로 만듭니다.';
+        if (state.backend !== 'ai') return '연결한 서버에 AI 모델이 없어 새 단원의 정리와 문제를 만들 수 없습니다. 샘플로 체험하거나 AI가 연결된 주소에서 만들어 주세요.';
         return '입력한 내용은 AI 서비스로 전송되어 복습 정리와 문제를 만드는 데 쓰입니다.';
     }
     var serverReady, serverState = null;
@@ -3025,8 +3020,8 @@
             $('privacyText').textContent = '코스를 만들 때 입력한 내용이 AI 서비스(' + state.services.join(', ') + ')로 전송됩니다. PDF 파일 자체는 전송하지 않고, PDF에서 뽑은 글만 입력칸에 들어간 뒤 전송됩니다.';
         }
         $('aiOff').hidden = !!state;
-        $('infoMode').textContent = !state ? '연결된 서버가 없습니다. 브라우저의 규칙 방식으로 만듭니다.'
-            : (state.backend === 'ai' ? 'AI 서버에 연결되어 있습니다. 모델: ' + state.model : '서버에 연결되어 있습니다. AI 모델은 없고 형태소 분석으로 만듭니다.');
+        $('infoMode').textContent = !state ? '연결된 서버가 없습니다. 새 단원의 정리와 문제는 AI 서버가 있어야 만들 수 있습니다.'
+            : (state.backend === 'ai' ? 'AI 서버에 연결되어 있습니다. 모델: ' + state.model : '서버에 연결되어 있습니다. AI 모델이 없어 새 단원의 정리와 문제는 만들 수 없습니다.');
         return state;
     }
 
@@ -3358,11 +3353,10 @@
         var exam = sub.exam_date;
         if (Course.daysBetween(today, exam) < 2) return failAdd('시험까지 2일 이상 남아야 새 단원의 복습 날짜를 잡을 수 있습니다.');
         var subject = sub.name;
-        var typeEl = document.querySelector('input[name="aType"]:checked');
         var text = textArea.value.trim();
         var unitName = $('aUnit').value.trim().slice(0, 30);
-        if (!typeEl) return failAdd('자료 유형을 선택해야 합니다.');
-        var type = typeEl.value;
+        // 자료 유형은 고르지 않는다. 식이 있는 자료인지는 서버가 글을 보고 정한다 (server/generator.py looks_mathy)
+        var type = 'concept';
         if (text.length < 20) return failAdd('복습할 내용은 20자 이상이어야 합니다.');
         if (text.length > MAX_TEXT) return failAdd('복습할 내용은 ' + MAX_TEXT.toLocaleString() + '자까지입니다. 쪽 범위를 줄이거나 내용을 줄여야 합니다.');
         var parts = Course.splitParts(text).filter(function (p) { return p.length >= 20 && Headlines.sentences(p).length; });

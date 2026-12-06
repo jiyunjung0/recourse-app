@@ -67,12 +67,13 @@ npx netlify-cli deploy --prod --dir netlify_dist --create-site 사이트이름
 배포(Vercel):  웹앱(public/) ──같은 주소──> FastAPI(app.py → server/) ──> ① Claude (유료)
                                                   │                    ② 실패하면 Gemini 3.5 Flash-Lite (무료)
                                                   │                    ③ 실패하면 Hugging Face API (크레딧 필요)
-                                                  │                    ④ 모두 안 되면 형태소 분석(Kiwi)
+                                                  │                    ④ 모두 안 되면 문제를 만들지 않음
                                                   │   (키를 넣은 것만 부른다)
                                                   └─ 원문 확인(verify.py + meaning.py + Kiwi) ──> 웹앱
 시험(Colab):   웹앱 ── ngrok 주소 ──> FastAPI ──> Colab에서 직접 돌리는 공개 LLM
 ```
-- 서버에 연결되지 않으면 브라우저의 간단한 방식으로 만든다.
+- AI로 만들지 못하면(서버 없음, AI 키 없음, 하루 한도 초과) 품질이 낮은 형태소 분석·규칙 방식 문제는 내지 않고 복습 일정만 잡는다. 단원에서 `문제 만들기`로 다시 시도한다.
+- 자료 유형(개념·논증·공식·사실)은 고르지 않는다(2026-12-06 삭제). 글에 식이 있으면 서버가 공식·증명 위주 지시를 저절로 붙인다(`generator.looks_mathy`).
 - 만드는 순서(서버 `build_course`): 정리·서술형·O/X·빈칸 생성 → 원문 확인 → 다루지 않은 쪽이 많으면 그 쪽만 다시 묻기 → 빠진 것 고쳐 쓰기 → 인용 번호·질문형 채점 항목 정리 → 서술형 모범 답안 보충 → 빈칸·O/X 검수. 한 번에 최대 95초.
 - 2026-12-06 정리: 제출한 기술 범위에 맞춰 계산 문제와 AI 보충 설명(심화 서술형 포함)은 만들지 않게 껐다(`build_course`의 `maths`, `enrich`). 자료 조각 하나에 AI를 6~8번 부르던 것이 3~5번으로 줄었다. 따로 있던 `문제 연습` 화면도 뺐다(복습 회차로만 푼다).
 - 뒤 복습 회차에 새 문제를 만드는 기능(`/api/generate`의 `avoid`, 앱의 `MORE_ON`)은 만들어 두었지만 꺼 두었다. 처음 만든 문제의 질에 집중하기 위해서다.
@@ -82,7 +83,7 @@ npx netlify-cli deploy --prod --dir netlify_dist --create-site 사이트이름
 |---|---|
 | HTML·CSS·JavaScript, SVG 코스 지도, pdf.js | 구현, 배포 |
 | PWA | 구현(서비스 워커, 홈 화면 설치). 배포 주소(https)에서 동작 |
-| FastAPI | 구현, 배포(Vercel). 시험 229개 |
+| FastAPI | 구현, 배포(Vercel). 시험 242개 |
 | Claude API | 구현, **운영에서 사용 중**(Sonnet 5.5). 로컬 평가 20개 구간 통과 |
 | 원문 확인 + Kiwi(kiwipiepy) | 구현·시험. AI가 쓴 문장을 원문과 대조해 어긋나면 원문으로 바꾸거나 뺀다 |
 | ts-fsrs 문제 순서 | 구현(`public/recall.js`) |

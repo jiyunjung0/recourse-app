@@ -277,9 +277,9 @@ _MATHY = re.compile(r'[=≤≥←∇∑∫√±²∂∈×÷]|\b\d+\s*/\s*[A-Za-z
 
 def looks_mathy(sentences):
     """
-    글에 실제로 식이 있는가. "공식·문제풀이"를 골랐어도 식이 없는 개념 강의(예: LLM 슬라이드)에 증명·수치 위주 지시를 붙이면
+    글에 실제로 식이 있는가. 식이 없는 개념 강의(예: LLM 슬라이드)에 증명·수치 위주 지시를 붙이면
     실험 숫자를 묻는 쓸모없는 문제가 나와서, 식이 있을 때만 그 지시를 붙인다.
-    문장 나누기를 거치지 않은 목록(formulas 표시가 없는 것)은 고른 유형을 그대로 따른다.
+    문장 나누기를 거치지 않은 목록(formulas 표시가 없는 것)은 예전처럼 요청의 유형(formula)을 따른다.
     """
     count = getattr(sentences, 'formulas', None)
     if count is None:
@@ -304,7 +304,9 @@ def build_messages(sentences, material_type, subject):
     if meaning.is_english(' '.join(sentences)):
         marker = '반드시 아래 모양의 JSON만'
         base = base.replace(marker, ENGLISH_GUIDE.strip() + '\n\n' + marker)
-    if has_tex(sentences) or (material_type == 'formula' and looks_mathy(sentences)):
+    # 자료 유형은 화면에서 고르지 않는다(늘 concept). 식이 있는 자료인지는 글을 보고 정한다
+    split = getattr(sentences, 'formulas', None) is not None
+    if has_tex(sentences) or (looks_mathy(sentences) and (split or material_type == 'formula')):
         marker = '반드시 아래 모양의 JSON만'
         base = base.replace(marker, FORMULA_GUIDE.strip() + '\n\n' + marker)
     system = (base.replace('<note_limit>', str(max_notes)).replace('<essay_limit>', str(max_essays))
