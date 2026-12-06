@@ -380,6 +380,8 @@ def check_point(sentences, item, pool=()):
         problem, new_words = check_statement(text, sentences, refs, pool, lenient=True)
     if problem:
         sources = [sentences[i - 1] for i in refs[:2]]
+        if any(source.rstrip("”’') ").endswith('?') for source in sources):
+            return None, problem + ' (원문이 물음이라 정리 문장으로 쓰지 않음)'      # 슬라이드의 물음을 그대로 옮기면 정리가 되지 않는다
         return {'text': ' '.join(sources), 'sources': sources, 'extra': [], 'verbatim': True}, problem
     sources = [sentences[i - 1] for i in refs]
     point = {'text': text, 'sources': sources, 'extra': new_words}
