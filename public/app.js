@@ -967,10 +967,16 @@
         box.hidden = total < 2;
         if (total > 1) box.appendChild(progressBar('오늘 복습', doneToday + ' / ' + total + '개', doneToday / total * 100));
 
-        // 큰 카드는 지금 할 코스에만. 할 것이 없으면 가장 앞선 코스 하나를 보여 주고, 나머지는 목록으로
+        // 큰 카드는 과목마다 하나. 과목 안에서 지금 할 단원(없으면 가장 앞선 단원)을 대표로 쓰고,
+        // 같은 과목의 나머지 오늘 할 단원은 아래 "오늘 이어서 할 복습"에 적는다
         var dueList = sorted.filter(function (i) { return i.st.kind === 'due'; });
-        var main = (dueList.length ? dueList : sorted).slice(0, 1);
-        var later = dueList.slice(1);
+        var picked = {};
+        var main = sorted.filter(function (i) {
+            if (picked[groupKey(i.e)]) return false;
+            picked[groupKey(i.e)] = true;
+            return true;
+        });
+        var later = dueList.filter(function (i) { return main.indexOf(i) < 0; });
         // 단원이 많이 겹치면 줄였다고 알린다
         var capNote = $('capNote');
         capNote.hidden = !capToday || !dueList.length;
