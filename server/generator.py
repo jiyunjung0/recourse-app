@@ -257,8 +257,8 @@ def parse_review(text):
 
 
 def has_numbers(sentences):
-    """숫자나 수식 기호가 든 문장이 셋 이상인가 (풀이형 문제를 만들어 볼 만한 자료인가)."""
-    return sum(bool(re.search(r'\d', s)) or has_tex([s] * 2) for s in sentences) >= 3
+    """숫자나 수식 기호가 든 문장이 둘 이상인가 (풀이형 문제를 만들어 볼 만한 자료인가). 계산 예 하나가 두 문장에 걸치는 경우가 많아 둘로 한다. 만든 문제는 코드가 다시 계산해 맞는 것만 남긴다."""
+    return sum(bool(re.search(r'\d', s)) or has_tex([s] * 2) for s in sentences) >= 2
 
 
 def build_messages(sentences, material_type, subject):

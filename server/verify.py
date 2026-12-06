@@ -473,7 +473,7 @@ def check_answer(sentences, value, pool=(), why=None):
         return drop('형식이 잘못된 답안')
     refs = [n for n in dict.fromkeys(n for n in _list(value.get('refs')) if type(n) is int)
             if 1 <= n <= len(sentences)][:MAX_ANSWER_REFS]
-    text = _clean(value.get('text'))
+    text = _clean(value.get('text')).lstrip(':：;,. ').strip()      # 모델이 답 앞에 붙이는 ":" 같은 기호
     if not refs:
         return drop('근거 문장 없음')
     if not 20 <= len(text) <= MAX_ANSWER_LENGTH:
@@ -872,6 +872,7 @@ _FLIPS = [('작으면', '크면'), ('크면', '작으면'), ('작은', '큰'), (
           ('높으면', '낮으면'), ('낮으면', '높으면'), ('높을수록', '낮을수록'), ('낮을수록', '높을수록'), ('높아', '낮아'), ('낮아', '높아'),
           ('빨라', '느려'), ('느려', '빨라'), ('증가', '감소'), ('감소', '증가'), ('늘어', '줄어'), ('줄어', '늘어'),
           ('줄이', '늘리'), ('늘리', '줄이'), ('줄인', '늘린'), ('늘린', '줄인'), ('줄여', '늘려'), ('늘려', '줄여'), ('줄고', '늘고'), ('늘고', '줄고'),
+          ('줄어드', '늘어나'), ('늘어나', '줄어드'), ('줄어들', '늘어날'), ('늘어날', '줄어들'), ('줄어든', '늘어난'), ('늘어난', '줄어든'),
           ('양수', '음수'), ('음수', '양수')]
 
 
@@ -891,8 +892,14 @@ def _flipped(sentence):
     out = []
     for before, after in _FLIPS:
         found = re.search('(?<![가-힣])' + before, sentence)
-        if found:
-            out.append(sentence[:found.start()] + after + sentence[found.end():])
+        if not found:
+            continue
+        rest = sentence[found.end():]
+        if before in ('줄어', '늘어') and rest[:1] in tuple('드들든듦나날난남'):
+            continue      # "줄어드는"의 앞부분만 바꾸면 "늘어드는"처럼 어색한 글이 된다 (위의 짝이 따로 있다)
+        if '보다' in rest and before[-1] in '이리여려인린고':
+            continue      # "잠을 줄이고 외우는 것보다 …"처럼 비교하는 문장은 한 곳만 뒤집으면 틀렸는지 알 수 없다
+        out.append(sentence[:found.start()] + after + rest)
     if meaning.is_english(sentence) and not meaning._EN_NEGATION.search(sentence):
         # 반대로 바꿀 말이 하나뿐인 문장만 바꾼다 (둘 이상이면 어느 쪽이 뜻의 중심인지 알 수 없다). "high-level" 같은 붙임말은 건드리지 않는다
         found = [(m, after) for before, after in _EN_FLIPS for m in re.finditer(r'(?<![A-Za-z\-])' + before + r'(?![A-Za-z\-])', sentence, re.I)]
@@ -911,7 +918,7 @@ _CLAUSE_VERB = re.compile(r'\b(?:is|are|was|were|has|have|had|can|could|will|wou
 
 
 # 앞 문장이 있어야 뜻이 통하는 글머리 (접속어, 앞을 가리키는 말)
-_NEEDS_CONTEXT = re.compile(r'(?:but|so|and|also|however|therefore|thus|hence|then|this|these|that|it|they|those)\b|(?:그러나|그래서|따라서|하지만|또한|그리고|그러므로|그런데|이는|이것|이러한|이런|그는|그것|그러한)', re.I)
+_NEEDS_CONTEXT = re.compile(r'(?:but|so|and|also|however|therefore|thus|hence|then|this|these|that|it|they|those)\b|(?:그러나|그래서|따라서|하지만|또한|그리고|그러므로|그런데|이는|이것|이러한|이런|그는|그것|그러한|이\s|그\s|해당)', re.I)
 
 
 def claim_like(sentence):

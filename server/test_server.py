@@ -4,6 +4,7 @@ import json
 import threading
 import time
 import unittest
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
@@ -1338,13 +1339,15 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(data['topped_up'], {'headlines': 3, 'quiz': 0})
         self.assertEqual(data['notes'][0]['points'][0]['sources'], [S[0]])
 
-    def test_second_attempt_can_succeed(self):
+    @mock.patch.object(generator, 'has_numbers', return_value=False)      # 계산 문제 요청이 같은 가짜 모델의 답을 가져가지 않게
+    def test_second_attempt_can_succeed(self, _numbers):
         fake = Fake('JSON 아님', GOOD_OUTPUT)
         data = course(self.client(backend=fake))
         self.assertEqual((data['mode'], data['attempts'], len(fake.calls)), ('ai', 2, 3))      # 실패 한 번 + 성공 한 번 + 빈칸 검수 한 번
         self.assertEqual(fake.calls[1][-1]['content'], generator.RETRY_NOTE)
 
-    def test_failures_fall_back_to_kiwi(self):
+    @mock.patch.object(generator, 'has_numbers', return_value=False)      # 계산 문제 요청이 같은 가짜 모델의 답을 가져가지 않게
+    def test_failures_fall_back_to_kiwi(self, _numbers):
         for output, reason, calls in [('JSON 아님', 'bad_output', 2), (RuntimeError('boom'), 'model_error', 1),
                                       (json.dumps({'headlines': [], 'quizzes': []}), 'nothing_passed', 2)]:
             fake = Fake(output)
@@ -1669,7 +1672,8 @@ class DeployTest(unittest.TestCase):
         result = server_app.build_course([Slow('a', 'A', ''), second], S, 'fact', '한국사', time_budget=0.01)
         self.assertEqual((result['mode'], len(second.calls)), ('kiwi', 0))
 
-    def test_daily_limit_switches_to_kiwi_without_calling_ai(self):
+    @mock.patch.object(generator, 'has_numbers', return_value=False)      # 계산 문제 요청이 같은 가짜 모델의 답을 가져가지 않게
+    def test_daily_limit_switches_to_kiwi_without_calling_ai(self, _numbers):
         fake = Named('m', 'S', GOOD_OUTPUT)
         client = self.client([fake], daily_per_client=1)
         self.assertEqual(self.send(client).json()['mode'], 'ai')
@@ -1834,6 +1838,10 @@ class ComposedAnswerAndCodeJudgeTests(unittest.TestCase):
         out, _ = verify.compose_answers({'essays': [self.essay(items=long_items)]})
         self.assertLessEqual(len(out['essays'][0]['answer']['text']), verify.COMPOSED_LIMIT)
 
+    def test_korean_flip_keeps_grammar_and_skips_comparisons(self):
+        self.assertEqual(verify._flipped('기억이 얼마나 줄어드는지를 조사했다.'), ['기억이 얼마나 늘어나는지를 조사했다.'])      # '늘어드는'이 되면 안 된다
+        self.assertEqual(verify._flipped('시험 직전에 잠을 줄이고 외우는 것보다 충분히 자는 것이 유리하다.'), [])      # 비교하는 문장은 한 곳만 뒤집으면 틀렸는지 알 수 없다
+
     def test_english_sentence_with_one_flippable_word_is_flipped(self):
         self.assertEqual(verify._flipped('Training requires much more memory as the model size increases.'),
                          ['Training requires much more memory as the model size decreases.'])
@@ -1900,7 +1908,7 @@ class QualityReviewTests(unittest.TestCase):
 
     def test_context_dependent_openers_are_not_claims(self):
         for text in ['But, each step of decoding requires different part of the source sequence', 'This will result in divergence of your network quickly.',
-                     '그래서 후보가 많을수록 더 많은 데이터가 필요하다.']:
+                     '그래서 후보가 많을수록 더 많은 데이터가 필요하다.', '이 잡음 때문에 손실은 오르내리며 줄고, 얕은 지역 최솟값에서 빠져나오는 데 도움이 된다.']:
             self.assertFalse(verify.claim_like(text), text)
 
 

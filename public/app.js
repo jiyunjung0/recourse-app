@@ -2280,8 +2280,8 @@
         var card = el('div', 'p-card c-card');
         card.appendChild(el('p', 'e-type', '계산 문제'));
         var formula = el('div', 'c-formula');
-        formula.appendChild(el('span', 'c-formula-h', q.basis && q.basis.length ? '근거 원문' : '수식'));
-        formula.appendChild(el('code', 'c-formula-t', q.formula));
+        formula.appendChild(el('span', 'c-formula-h', (q.basis && q.basis.length) || /[가-힣]/.test(q.formula) ? '근거 원문' : '수식'));
+        formula.appendChild(el('code', 'c-formula-t' + (/[가-힣]/.test(q.formula) ? ' c-prose' : ''), q.formula));      // 한글 문장은 고정폭 글꼴로 보이면 깨져 보인다
         card.appendChild(formula);
         card.appendChild(el('p', 'p-q', q.text));
         var row = el('div', 'c-row');

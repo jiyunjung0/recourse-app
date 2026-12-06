@@ -393,7 +393,8 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 /* 계산 문제 */
 .c-formula { margin: 4px 0 12px; padding: 10px 12px; background: var(--accent-soft); border-radius: 12px; }
 .c-formula-h { display: block; margin-bottom: 4px; font-size: 0.78rem; font-weight: 800; color: var(--accent); }
-.c-formula-t, .diff-row code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans Mono', monospace; font-size: 0.95rem; color: var(--ink); overflow-wrap: anywhere; }
+.c-formula-t, .diff-row code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Noto Sans Mono', 'Pretendard Variable', Pretendard, 'Malgun Gothic', 'Apple SD Gothic Neo', monospace; font-size: 0.95rem; color: var(--ink); overflow-wrap: anywhere; }
+.c-formula-t.c-prose { font-family: inherit; line-height: 1.6; }
 .c-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .c-input { flex: 1; min-width: 0; height: 48px; padding: 0 14px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font-size: 1.05rem; font-weight: 700; }
 .c-input:focus { outline: none; border-color: var(--accent); }
