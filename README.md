@@ -47,8 +47,18 @@ node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/back
 | `GEMINI_API_KEY` | 선택 | Claude가 실패할 때 쓰는 무료 Gemini 3.5 Flash-Lite |
 | `HF_TOKEN` | 선택 | Hugging Face Inference API(크레딧이 있어야 한다). 공개 LLM은 Colab에서 직접 돌릴 수도 있다 |
 | `LLM_ORDER` | 선택 | 기본 `claude,gemini,huggingface` |
+| `RECOURSE_ORIGINS` | 화면을 다른 주소(Netlify)에 둘 때 | 서버가 요청을 받을 화면 주소. 쉼표로 구분 |
 | `DAILY_LIMIT`, `DAILY_PER_CLIENT` | 선택 | 서버 하루 총 횟수(기본 400), 접속 주소별(기본 40) |
 키가 하나도 없으면 AI를 부르지 않고 새 코스를 만들 수 없다. **전용 키에는 API 서비스에서 사용 한도를 걸어 둔다.** 이 횟수 제한은 서버 메모리에만 있어서 비용의 확실한 상한이 아니다.
+
+### 화면만 Netlify에 올리기 (제출 양식의 "front는 Netlify, backend는 따로")
+서버(FastAPI)는 Vercel에 두고 화면만 Netlify에서 보여 준다. 키는 서버에만 있고 화면에는 없다.
+```powershell
+python tools/build_netlify.py
+npx netlify-cli login
+npx netlify-cli deploy --prod --dir netlify_dist --create-site 사이트이름
+```
+올린 뒤 Vercel 프로젝트의 환경변수 `RECOURSE_ORIGINS`에 Netlify 주소(`https://사이트이름.netlify.app`)를 넣고 `npx vercel@latest --prod`로 다시 배포한다. 이 값이 없으면 서버가 다른 주소에서 온 요청을 거절한다(허용한 주소만 받는 것을 시험으로 확인함).
 
 ## 흐름
 ```
@@ -255,6 +265,7 @@ npx vercel@latest --prod
 | `GEMINI_MODEL` | (선택) | 기본 `gemini-3.5-flash-lite` |
 | `CLAUDE_MODEL` | (선택) | 기본 `claude-haiku-5-5`. 서술형 등에서 모자라면 `claude-sonnet-5-5` |
 | `HF_MODEL` | (선택) | 기본 `Qwen/Qwen3.5-9B` |
+| `RECOURSE_ORIGINS` | 화면을 다른 주소(Netlify)에 둘 때 | 서버가 요청을 받을 화면 주소. 쉼표로 구분 |
 | `DAILY_LIMIT`, `DAILY_PER_CLIENT` | (선택) | 기본 400, 40 |
 
 4. 다시 배포한다 (환경 변수는 새 배포부터 적용된다)
