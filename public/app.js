@@ -708,7 +708,13 @@
 
         var head = el('div', 'cc-head');
         var name = el('div', 'cc-name');
-        name.appendChild(el('h2', '', e.subject));
+        // 단원 화면에서는 단원 이름을 제목으로, 과목 이름을 그 위 작은 글씨로 쓴다
+        if (inDetail) {
+            var titleBox = el('div');
+            titleBox.appendChild(el('span', 'subject-tag', e.subject));
+            titleBox.appendChild(el('h2', '', unitLabel(e) || '단원 1'));
+            name.appendChild(titleBox);
+        } else name.appendChild(el('h2', '', e.subject));
         if (e.sample) name.appendChild(el('span', 'cc-tag', '샘플'));
         head.appendChild(name);
         head.appendChild(el('span', 'cc-dday', st.examIn > 0 ? 'D-' + st.examIn : (st.examIn === 0 ? 'D-DAY' : '종료')));
@@ -717,7 +723,6 @@
         // 과목의 복습 일정은 하나다. 단원이 여럿이면 과목 전체의 날짜를 한 지도에 모아 보여 준다
         var shared = group && group.length > 0;
         if (st.kind !== 'finished') card.appendChild(shared ? subjectMap(group, e.exam_date, e.subject, !inDetail) : courseMap(it));
-        if (inDetail && e.unit && !hideUnit(e, group ? group.length : 1)) card.appendChild(el('p', 'cc-unit', '지금 보는 단원 · ' + unitLabel(e)));
 
         var title, body;
         if (st.kind === 'due') {
