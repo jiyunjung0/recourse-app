@@ -757,10 +757,16 @@
             links.appendChild(el('span', 'cc-missed', '놓친 복습 ' + st.missed + '회'));
             links.appendChild(button('text-btn', '남은 일정 다시 짜기', function () { replan(e.token); }));
         }
+        // 과목 카드에서는 과목 화면(단원 목록)으로 들어간다. 단원별 정리 보기는 단원 화면에 있다
         if (!inDetail) {
+            var openIt = function () { if (subjectInfo(groupKey(e))) openSubject(groupKey(e)); else openCourse(e.token); };
+            name.classList.add('cc-open');
+            name.setAttribute('role', 'button');
+            name.tabIndex = 0;
+            name.addEventListener('click', openIt);
+            name.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openIt(); } });
             if (canAddUnit(it)) links.appendChild(button('text-btn', '+ 단원 추가', function () { openAddUnit(e.token); }));
-            if (!e.pending && (st.kind === 'waiting' || st.kind === 'done_today')) links.appendChild(button('text-btn', it.notes.length ? '복습 정리 보기' : '읽을거리 보기', function () { startPreview(e.token); }));
-            links.appendChild(button('text-btn more', '일정·자료 보기', function () { openCourse(e.token); }));
+            links.appendChild(button('text-btn more', '단원·일정 보기', openIt));
         }
         if (links.childNodes.length) card.appendChild(links);
         return card;
@@ -1342,6 +1348,7 @@
 
         body.appendChild(el('h2', 'group-label', '만든 자료'));
         var made = madeCard(it);
+        if (!e.pending && (it.notes.length || it.headlines.length)) made.appendChild(button('btn block', it.notes.length ? '이 단원 복습 정리 보기' : '이 단원 읽을거리 보기', function () { startPreview(e.token); }));
         if (it.quiz.length) {
             var met = it.quiz.length - Course.unseenOf(it.quiz, e.memory).length;
             made.appendChild(el('p', 'note', '지금까지 풀어 본 문제 ' + met + ' / ' + it.quiz.length + '개'));

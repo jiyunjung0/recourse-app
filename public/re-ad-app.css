@@ -167,6 +167,8 @@ body[data-view="today"] .app-main, body[data-view="materials"] .app-main { paddi
 .cc-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .cc-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .cc-name h2 { font-size: 1.12rem; font-weight: 800; line-height: 1.35; }
+.cc-open { cursor: pointer; }
+.cc-open h2::after { content: " ›"; color: var(--sub); font-weight: 700; }
 .cc-unit { margin: 2px 0 10px; font-size: 0.82rem; color: var(--sub); }
 .cc-tag { flex: none; font-size: 0.68rem; font-weight: 700; color: var(--sub); background: var(--soft); border-radius: 999px; padding: 2px 8px; }
 .cc-dday { flex: none; font-size: 0.78rem; font-weight: 800; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 3px 10px; }
