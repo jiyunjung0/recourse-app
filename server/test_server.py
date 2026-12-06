@@ -2375,3 +2375,74 @@ class CoreOnlyAndMoreTest(unittest.TestCase):
                                                       'avoid': [self.SENTENCES[0]], 'asked': ['질문']})
         body = wait(client, response)
         self.assertTrue(body['more'])
+
+
+class PdfTextCleanTest(unittest.TestCase):
+    """PDF에서 읽은 한국어 글의 줄바꿈 이음, 벌려 쓴 소제목, 식 자료 판단. (글은 시험용으로 새로 쓴 것이다)"""
+
+    def test_wrapped_korean_sentence_is_joined(self):
+        lines = ['행정청은 처분을 하기 전에 상대방에게 의견을 제출할 기회를', '주어야 한다는 원칙이 있다.']
+        self.assertEqual(verify.join_wrapped(lines), ['행정청은 처분을 하기 전에 상대방에게 의견을 제출할 기회를 주어야 한다는 원칙이 있다.'])
+        text = '[1쪽]\n' + '\n'.join(lines)
+        self.assertEqual(list(verify.split_sentences(text)), ['행정청은 처분을 하기 전에 상대방에게 의견을 제출할 기회를 주어야 한다는 원칙이 있다.'])
+
+    def test_word_cut_at_the_line_end_is_joined_without_a_space(self):
+        lines = ['법원은 행정처분이 법령에 맞는지를 심리하는 재판에서 공무', '원의 책임을 따로 판단하지 않는다.']
+        self.assertEqual(verify.join_wrapped(lines), ['법원은 행정처분이 법령에 맞는지를 심리하는 재판에서 공무원의 책임을 따로 판단하지 않는다.'])
+
+    def test_separate_lines_stay_separate(self):
+        for lines in (['두 가지 종류의 처분', '기속행위와 재량행위'],                                # 제목처럼 명사로 끝나는 줄
+                      ['행정심판은 행정청의 처분에 대한 불복 절차이다.', '행정소송은 법원이 심리한다.'],     # 문장이 끝난 줄
+                      ['소송의 종류에는 다음이 있으며', '[3쪽]'],                                      # 쪽 구분
+                      ['소송의 종류에는 다음이 있으며', '- 항고소송과 당사자소송'],                       # 글머리 기호
+                      ['Administrative law governs the actions of agencies and', 'courts review them.']):   # 영어
+            self.assertEqual(verify.join_wrapped(lines), lines)
+
+    def test_spaced_out_headings_are_joined_and_kept(self):
+        self.assertEqual(verify.join_spaced('(a) 주 관 설'), '(a) 주관설')
+        self.assertEqual(verify.join_spaced('2. 당 사 자'), '2. 당사자')
+        self.assertEqual(verify.join_spaced('제 3 절 행정심판의 절차'), '제3절 행정심판의 절차')
+        for plain in ('그 후 이 문제는 달라졌다', '이 때 그 수 있다고 했다', '국가배상책임이 성립하는 요건'):
+            self.assertEqual(verify.join_spaced(plain), plain)
+        text = '국가배상책임\n(a) 주 관 설\n(b) 객 관 설\n국가배상책임의 성립 시기를 두고 두 가지 학설이 대립한다.'
+        kept = list(verify.split_sentences(text))
+        self.assertIn('(a) 주관설', kept)
+        self.assertIn('(b) 객관설', kept)
+
+    def test_equals_sign_that_glosses_a_word_is_not_a_formula(self):
+        self.assertFalse(verify.looks_like_formula('1) 행정 재산(=공물)'))
+        self.assertTrue(verify.looks_like_formula('y = 2x'))
+        self.assertFalse(verify.has_math_signal('vv_YW92Gg/edit?usp=sharing'))
+        self.assertFalse(verify.has_math_signal('1, 1, 2, 3, 5, 8, 13, 21'))
+        self.assertTrue(verify.has_math_signal('e.g., K = 4'))
+
+    def test_legal_text_with_equals_signs_gets_no_formula_guide(self):
+        law = verify.split_sentences('\n'.join([
+            '취소소송의 위법 = 법령 위반으로 보는 입장을 취한다.',
+            '국가배상의 위법 = 법령 위반 + 직무상 주의의무 위반이라고 본다.',
+            '사익 보호성 = 법률상 이익 = 원고적격의 판단 기준이 된다.',
+            '행정소송을 제기한 자 = 원고이며 처분의 상대방이 아니어도 된다.']))
+        self.assertFalse(generator.looks_mathy(law))
+        system = generator.build_messages(law, 'concept', '행정법')[0]['content']
+        self.assertNotIn('이공계 자료', system)
+        math = verify.split_sentences('\n'.join(['속도 v = 3 일 때 시간 t = 2 이면 거리 s = v * t = 6 이다.', '넓이 A = x^2 이므로 x가 2배가 되면 넓이는 4배가 된다.']))
+        self.assertTrue(generator.looks_mathy(math))
+
+    def test_wrap_width_is_found_only_when_lines_pile_up_at_one_length(self):
+        piled = ['행정청이 처분을 하기 전에 상대방에게 의견을 말할 기회를 주는 절차' for _ in range(24)]       # 같은 길이로 끊긴 줄이 많다
+        self.assertGreaterEqual(len(piled[0]), 30)      # 폭은 30자 이상의 줄에서만 찾는다
+        self.assertEqual(verify.wrap_width(piled), len(piled[0]) // 5 * 5)
+        uneven = ['행정청이 처분을 하기 전에 ' + '상대방에게 의견을 말할 기회를 주는 ' * (i % 4) + '절차' for i in range(24)]      # 길이가 고르지 않은 붙여 넣은 글
+        self.assertEqual(verify.wrap_width(uneven), 0)
+        self.assertEqual(verify.wrap_width(piled[:5]), 0)
+
+    def test_line_filled_to_the_wrap_width_continues_on_the_next_line(self):
+        full = '행정청이 처분을 하기 전에 상대방에게 의견을 말할 기회를 주는 절차'
+        rest = '그 결과 처분이 취소될 수 있다.'
+        lines = []
+        for _ in range(24):
+            lines += [full, rest]
+        joined = verify.join_wrapped(lines)
+        self.assertEqual(joined[0], full + ' ' + rest)
+        self.assertEqual(len(joined), 24)
+        self.assertEqual(verify.join_wrapped([full, rest]), [full, rest])      # 줄바꿈 폭을 알 수 없는 짧은 글은 그대로 둔다
