@@ -2022,6 +2022,24 @@ class FragmentPointTest(unittest.TestCase):
         self.assertTrue(reason)
 
 
+class SlideSlipAndSummaryTest(unittest.TestCase):
+    def test_common_slide_slips_are_fixed_and_other_text_is_kept(self):
+        self.assertEqual(verify.fix_slips('One straight forward way is in-context learning'), 'One straightforward way is in-context learning')
+        self.assertEqual(verify.fix_slips('Straight forward, but RAG can be even worsen than direct answering'),
+                         'Straightforward, but RAG can be even worse than direct answering')
+        self.assertEqual(verify.fix_slips('Things may worsen over time'), 'Things may worsen over time')
+        sentences = verify.split_sentences('One straight forward way for tool-use with LLMs is in-context learning.')
+        self.assertIn('straightforward', sentences[0])
+
+    def test_english_summary_may_be_longer_than_korean(self):
+        S = ['Self-RAG introduces special tokens to promote self-reflection of the LLM during generation.',
+             'Reflection tokens are trained with supervised fine-tuning on data annotated by a critic model.']
+        text = 'Self-RAG introduces special tokens for self-reflection, and reflection tokens are trained with supervised fine-tuning.'
+        self.assertGreater(len(text), verify.MAX_SUMMARY_LENGTH)
+        self.assertIsNotNone(verify._summary(S, {'text': text, 'refs': [1, 2]}))
+        self.assertIsNone(verify._summary(S, {'text': text + ' ' + text, 'refs': [1, 2]}))
+
+
 class SlideCleanupTest(unittest.TestCase):
     """실제 영어 강의 슬라이드 PDF(78쪽)에서 본 문제: 제목이 항목 뒤에 붙고, 애니메이션으로 같은 항목이 여러 쪽에 되풀이되고, 인용 번호가 섞인다."""
     DECK = '\n'.join([

@@ -42,6 +42,7 @@ DISTORTIONS = ('원문에 없는 숫자', '원문에 없는 수량 표현', '긍
 NOTE_KINDS = ('list', 'compare', 'cause', 'steps')
 MAX_LABEL_LENGTH = 24
 MAX_SUMMARY_LENGTH = 100
+MAX_SUMMARY_LENGTH_EN = 150
 COPY_LIMIT = 0.7        # 원문 문장과 이만큼 같으면 옮겨 적은 것으로 센다 (글자 두 개씩 묶어 비교한 값)
 
 _BULLET = re.compile(r'^[\s\-*•·▪▫■□●○◦◆◇▶▷►✓✔※➢➔➤➜‒–—−]+')
@@ -260,6 +261,18 @@ def _join_by_score(line):
 
 
 # 슬라이드 본문의 인용 번호("LLM performance[1,2]", "Self-RAG[1]"). 문제와 정리에 그대로 옮겨지면 읽기 어렵다
+# 강의 슬라이드에 자주 보이는, 뜻이 하나로 정해지는 영어 실수만 고친다 (문제 문장에 오타가 그대로 나오지 않게)
+_SLIPS = [(re.compile(r'\b([Ss])traight forward(ly)?\b'), r'\1traightforward\2'),
+          (re.compile(r'\b(be|been|being) (even |more |much )?worsen\b'), r'\1 \2worse'),
+          (re.compile(r'\bmore better\b'), 'better')]
+
+
+def fix_slips(line):
+    for pattern, repl in _SLIPS:
+        line = pattern.sub(repl, line)
+    return line
+
+
 _CITATION = re.compile(r'(?<=[A-Za-z0-9)])\[\d{1,3}(?:\s*[,–-]\s*\d{1,3})*\]')
 # "Step 4. Model fine-tuning"이 마침표에서 둘로 쪼개지지 않게 한다
 _STEP_DOT = re.compile(r'\b((?:Step|Phase|Stage|Ablation)\s*#?\d{1,2})\.\s+', re.I)
@@ -330,7 +343,7 @@ def split_sentences(text):
     for line in reorder_slides(text).split('\n'):
         if not line.strip():
             continue
-        line = _STEP_DOT.sub(r'\1: ', _CITATION.sub('', mend_splits(respace(line, squeezed)))).replace('v.s. ', 'vs ')
+        line = fix_slips(_STEP_DOT.sub(r'\1: ', _CITATION.sub('', mend_splits(respace(line, squeezed)))).replace('v.s. ', 'vs '))
         line = re.sub(r'\?\s+A\.\s+', '? A: ', _LEAD_LABEL.sub(r'\1\2: ', line))      # 강의의 "Q. …? A. …"는 질문과 답을 한 문장으로 둔다
         mark = _PAGE_MARK.match(line.strip())
         entries.append(('mark', int(mark.group(1))) if mark else (('noise' if is_noise(line) else 'text'), line))
@@ -525,7 +538,7 @@ def bare_fragment(text, label=''):
     return len(text.split()) <= 1 and len(text) < 6
 
 
-def check_point(sentences, item, pool=(), max_refs=MAX_REFS):
+def check_point(sentences, item, pool=(), max_refs=MAX_REFS, max_length=MAX_POINT_LENGTH):
     """
     정리 문장이나 채점 항목 하나. (결과 또는 None, 이유 또는 None)
     근거 번호가 없으면 버린다. 근거는 있는데 문장이 확인을 통과하지 못하면 원문 문장을 대신 쓴다(verbatim).
@@ -540,7 +553,7 @@ def check_point(sentences, item, pool=(), max_refs=MAX_REFS):
         return None, '근거 문장 없음'
     text = _clean(item.get('text'))
     problem, new_words = '빈 문장', []
-    if len(text) > MAX_POINT_LENGTH:
+    if len(text) > max_length:
         problem = '문장이 너무 김'
     elif text:
         problem, new_words = check_statement(text, sentences, refs, pool, lenient=True)
@@ -606,8 +619,10 @@ def _summary(sentences, value, pool=(), why=None, more_refs=()):
     own = [n for n in _list(value.get('refs')) if type(n) is int]
     extra = [n for n in dict.fromkeys(more_refs) if type(n) is int and n not in own] if own else []      # 근거를 하나도 대지 않은 결론은 그대로 버린다
     value = dict(value, refs=own[:MAX_REFS] + extra)
-    point, reason = check_point(sentences, value, pool, MAX_REFS + len(extra))
-    if reason or not point or len(point['text']) > MAX_SUMMARY_LENGTH:
+    # 영어는 같은 내용도 글자 수가 한국어보다 훨씬 많아(한 문장 20단어 ≈ 130자) 한도를 따로 둔다
+    limit = MAX_SUMMARY_LENGTH_EN if meaning.is_english(_clean(value.get('text'))) else MAX_SUMMARY_LENGTH
+    point, reason = check_point(sentences, value, pool, MAX_REFS + len(extra), max_length=max(limit, MAX_POINT_LENGTH))
+    if reason or not point or len(point['text']) > limit:
         if why is not None:
             why.append(reason or '결론이 너무 김')
         return None
