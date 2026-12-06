@@ -407,7 +407,7 @@
         return svg;
     }
 
-    // 코스 길: 점선이 굽이치며 이어지고, 원 크기로 종류를 나눈다.
+    // 코스 길: 가로로 4칸씩 놓고 줄 끝에서 꺾어 다음 줄로 이어지는 점선. 원 크기로 종류를 나눈다.
     // 단원 복습은 작은 원, 과목 전체 복습은 "전체"가 적힌 큰 원. 크기는 이 두 가지뿐이고 지금 할 복습도 크기를 키우지 않는다.
     // 끝낸 복습은 체크, 지금 할 복습은 색이 찬 원, 맨 끝은 목표일 별.
     // 작은 물범이 지금 할 복습 옆에 있다. 접어 둔 복습은 "이후 복습" 줄을 눌러 펼친다
@@ -424,9 +424,14 @@
         }
         steps.push({ kind: 'goal' });
 
-        var W = 300, CX = 160, SWAY = 34, STEP = 64, TOP = 74;
-        var H = TOP + (steps.length - 1) * STEP + 36;
-        var pos = steps.map(function (st, i) { return { x: CX + [0, -1, 0, 1][i % 4] * SWAY, y: TOP + i * STEP }; });
+        var W = 340, COLS = 4, COLW = 74, X0 = 59, ROWH = 104, TOP = 62;
+        var rows = Math.ceil(steps.length / COLS);
+        var H = TOP + (rows - 1) * ROWH + 56;
+        var pos = steps.map(function (st, i) {
+            var row = Math.floor(i / COLS), col = i % COLS;
+            if (row % 2) col = COLS - 1 - col;
+            return { x: X0 + col * COLW, y: TOP + row * ROWH };
+        });
         var nowAt = -1;
         steps.forEach(function (st, i) { if (nowAt < 0 && st.ev && st.ev.state !== 'done') nowAt = i; });
         var rim = shade(color, -0.12);
@@ -438,10 +443,12 @@
         }).join(', ') });
         svg.setAttribute('class', 'path-svg');
 
-        // 점선 길: 점과 점 사이를 S자 곡선으로 잇는다. 지나온 구간은 과목 색
+        // 점선 길: 같은 줄은 곧게, 줄이 바뀌는 곳은 바깥으로 둥글게 꺾는다. 지나온 구간은 과목 색
         function curve(i) {
-            var p = pos[i], q = pos[i + 1], my = (p.y + q.y) / 2;
-            return 'M' + p.x + ' ' + p.y + ' C' + p.x + ' ' + my + ' ' + q.x + ' ' + my + ' ' + q.x + ' ' + q.y;
+            var p = pos[i], q = pos[i + 1];
+            if (p.y === q.y) return 'M' + p.x + ' ' + p.y + ' L' + q.x + ' ' + q.y;
+            var dx = p.x > W / 2 ? 44 : -44;
+            return 'M' + p.x + ' ' + p.y + ' C' + (p.x + dx) + ' ' + p.y + ' ' + (q.x + dx) + ' ' + q.y + ' ' + q.x + ' ' + q.y;
         }
         var ahead = '', behind = '';
         for (var k = 0; k < pos.length - 1; k++) {
@@ -457,18 +464,19 @@
         function check(x, y, k) {
             svg.appendChild(svgEl('path', { d: 'M' + (x - 4.2 * k) + ' ' + (y + 0.4 * k) + ' l' + (3 * k) + ' ' + (3.2 * k) + ' l' + (5.6 * k) + ' ' + (-6.2 * k), fill: 'none', stroke: '#ffffff', 'stroke-width': 2.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
         }
+        // 글자는 원 바로 아래에 두 줄로 쓴다
         function side(x, r, y, t1, t2, c1) {
-            var tx = x - r - 14;
-            svg.appendChild(svgEl('text', { x: tx, y: y - 1, 'text-anchor': 'end', 'font-size': 13.5, 'font-weight': 800, fill: c1 || 'var(--ink)' }, t1));
-            if (t2) svg.appendChild(svgEl('text', { x: tx, y: y + 14, 'text-anchor': 'end', 'font-size': 11.5, 'font-weight': 600, fill: 'var(--sub)' }, t2));
+            var ty = y + r + 16;
+            svg.appendChild(svgEl('text', { x: x, y: ty, 'text-anchor': 'middle', 'font-size': 12.5, 'font-weight': 800, fill: c1 || 'var(--ink)' }, t1));
+            if (t2) svg.appendChild(svgEl('text', { x: x, y: ty + 14, 'text-anchor': 'middle', 'font-size': 10.5, 'font-weight': 600, fill: 'var(--sub)' }, t2));
         }
 
         steps.forEach(function (st, i) {
             var x = pos[i].x, y = pos[i].y;
             if (st.kind === 'more') {
                 node(x, y, 5, '#ffffff', LINE);
-                svg.appendChild(svgEl('text', { x: x - 20, y: y + 5, 'text-anchor': 'end', 'font-size': 12.5, 'font-weight': 700, fill: 'var(--sub)' }, st.title + (st.up ? ' ▴' : ' ▾')));
-                var hit = svgEl('rect', { x: 0, y: y - 22, width: W, height: 44, fill: 'transparent' });
+                svg.appendChild(svgEl('text', { x: x, y: y + 21, 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 700, fill: 'var(--sub)' }, st.title + (st.up ? ' ▴' : ' ▾')));
+                var hit = svgEl('rect', { x: x - COLW / 2, y: y - 24, width: COLW, height: 56, fill: 'transparent' });
                 hit.style.cursor = 'pointer';
                 hit.addEventListener('click', onMore);
                 svg.appendChild(hit);
@@ -482,7 +490,7 @@
             if (st.kind === 'goal') {
                 node(x, y, 20, '#2b2b31', '#2b2b31');
                 svg.appendChild(svgEl('path', { transform: 'translate(' + x + ' ' + y + ') scale(0.62) translate(' + (-x) + ' ' + (-y) + ')', d: 'M' + x + ' ' + (y - 12) + ' l3.6 7.4 l8.1 1.2 l-5.9 5.7 l1.4 8 L' + x + ' ' + (y + 8) + ' l-7.2 3.8 l1.4 -8 l-5.9 -5.7 l8.1 -1.2 z', fill: '#ffd35c' }));
-                side(x, 20, y, mdw(examDate), '목표일 · ' + whenText(examDate));
+                side(x, 20, y, mdw(examDate), '목표일');
                 return;
             }
             var ev = st.ev, big = st.kind === 'big', r = big ? BIG : SMALL, isDone = ev.state === 'done', missed = ev.state === 'missed', now = i === nowAt;
@@ -498,7 +506,7 @@
                 node(x, y, r, '#ffffff', big ? color : LINE);
                 if (big) svg.appendChild(svgEl('text', { x: x, y: y + 4.5, 'text-anchor': 'middle', 'font-size': 12.5, 'font-weight': 800, fill: rim }, '전체'));
             }
-            side(x, r, y, ev.date === today ? '오늘' : mdw(ev.date), ev.date === today ? (big ? '전체 복습' : '시작하기') : (big ? '전체 복습 · ' + whenText(ev.date) : whenText(ev.date)), now ? rim : (missed ? 'var(--warn-ink)' : null));
+            side(x, r, y, ev.date === today ? '오늘' : mdw(ev.date), ev.date === today ? (big ? '전체 복습' : '시작하기') : whenText(ev.date), now ? rim : (missed ? 'var(--warn-ink)' : null));
         });
 
         // 물범: 지금 할 복습 원 위에 올라서서 게임 캐릭터처럼 웅크렸다 뛰고 착지한다
