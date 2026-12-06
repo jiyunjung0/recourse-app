@@ -95,7 +95,7 @@ judges (O/X 판단 문제): <judge_limit>개까지. 자주 헷갈리는 구분�
   나쁜 예: 원문에 없는 다른 개념을 끌어와 틀리게 만든 진술, 원문의 두 곳 이상을 바꾼 진술.
 - 한 원문 문장에서 하나만 낸다.
 
-quizzes (빈칸 문제): 정답을 <quiz_limit>개까지 고른다. 서술형과 합쳐 단원 전체를 덮는다. 문장이 충분하면 10개 이상 고른다.
+quizzes (빈칸 문제): 정답을 <quiz_limit>개까지 고른다. 서술형, O/X와 겹치지 않는 문장에서 고른다.
 - answer는 그 번호의 문장에 글자 그대로 있는 낱말이나 짧은 구다. 조사는 뺀다. 명사나 명사구여야 하고 동사, 형용사, 부사는 고르지 않는다.
 - 그 문장에 한 번만 나오고, 낱말의 처음부터 시작해야 한다.
 - 문장만 보고 정답이 하나로 정해져야 한다. "(+)", "(-)", "Idea:"처럼 표시만 붙은 슬라이드 조각이나 한두 낱말뿐인 줄에서는 고르지 않는다. 제목과 함께 읽어야 뜻이 통하는 항목은 서술형이나 정리로 다룬다.
@@ -279,7 +279,7 @@ def build_messages(sentences, material_type, subject):
         base = base.replace(marker, FORMULA_GUIDE.strip() + '\n\n' + marker)
     system = (base.replace('<note_limit>', str(max_notes)).replace('<essay_limit>', str(max_essays))
               .replace('<judge_limit>', str(judge_limit(sentences)))
-              .replace('<quiz_limit>', str(max_quiz)))
+              .replace('<quiz_limit>', str(max(4, max_quiz - max_essays - judge_limit(sentences)))))
     return [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}]
 
 

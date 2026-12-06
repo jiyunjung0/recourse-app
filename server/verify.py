@@ -13,14 +13,16 @@ import re
 from . import meaning, nlp
 
 # 자료 길이(글자)별 읽을거리와 문제의 최대 개수: (이 길이까지, 읽을거리, 문제)
-SIZES = [(4000, 8, 20), (8000, 10, 20), (10 ** 9, 12, 20)]     # 자료 하나 = 단원 하나, 문제는 최대 20개
+# 조각 하나(약 4,500자)에서 처음에 만드는 문제 수: (이 길이까지, 읽을거리 최대 개수, 문제 최대 개수)
+# 복습 한 회차가 10문제 안팎이라 처음에는 앞 회차에 쓸 만큼만 만들고, 모자라면 뒤 회차를 시작할 때 새 문제를 만든다 (API 호출을 아낀다)
+SIZES = [(4000, 8, 12), (8000, 10, 15), (10 ** 9, 12, 15)]
 MAX_HEADLINE_LENGTH = 70
 MAX_ANSWER_LENGTH = 30
 MIN_HEADLINES = 3       # AI 결과가 이보다 적게 남으면 Kiwi 결과로 채운다 (자료가 짧으면 그 길이까지)
 MIN_QUIZ = 0            # AI가 낸 문제가 적어도 규칙 방식 빈칸으로 채우지 않는다 (맥락 없는 빈칸은 복습이 되지 않는다)
 QUIZ_PER_SENTENCE = 2   # 한 문장에서 낼 빈칸 수. 한 문장만 여러 번 묻지 않게
 # 복습 정리와 서술형의 최대 개수: (이 길이까지, 정리 묶음, 서술형)
-REVIEW_SIZES = [(600, 3, 3), (4000, 5, 6), (10 ** 9, 8, 8)]
+REVIEW_SIZES = [(600, 3, 2), (4000, 5, 4), (10 ** 9, 8, 5)]
 MIN_POINTS = 3          # 정리 문장이 이보다 적으면 원문 문장 읽을거리를 대신 보여 준다
 MAX_POINTS = 5          # 묶음 하나의 문장 수
 MIN_ITEMS, MAX_ITEMS = 2, 6     # 서술형 하나의 채점 항목 수
@@ -31,7 +33,7 @@ MAX_TITLE_LENGTH = 40
 MAX_QUESTION_LENGTH = 160
 ESSAY_TYPES = ('explain', 'compare', 'argument', 'process')
 # O/X 판단 문제의 최대 개수: (이 길이까지, 개수)
-JUDGE_SIZES = [(600, 2), (4000, 6), (10 ** 9, 8)]
+JUDGE_SIZES = [(600, 2), (4000, 4), (10 ** 9, 5)]
 MAX_STATEMENT_LENGTH = 130
 MIN_SIMILAR, MAX_SIMILAR = 0.5, 0.97     # 틀린 진술은 원문과 꽤 비슷하되 같지는 않아야 한다 (한 곳만 바꾼 것)
 # 틀린 진술이 원문과 어긋난다고 코드가 확인할 수 있는 이유들 (meaning.py의 확인 규칙이 찾아낸 것)
@@ -1021,7 +1023,7 @@ _CLAUSE_VERB = re.compile(r'\b(?:is|are|was|were|has|have|had|can|could|will|wou
 
 
 # 앞 문장이 있어야 뜻이 통하는 글머리 (접속어, 앞을 가리키는 말)
-_NEEDS_CONTEXT = re.compile(r'(?:but|so|and|also|however|therefore|thus|hence|then|this|these|that|it|they|those)\b|(?:그러나|그래서|따라서|하지만|또한|그리고|그러므로|그런데|이는|이것|이러한|이런|그는|그것|그러한|이\s|그\s|해당)', re.I)
+_NEEDS_CONTEXT = re.compile(r'(?:but|so|and|also|however|therefore|thus|hence|then|this|these|that|it|they|those|namely|moreover|furthermore|instead|otherwise|similarly)\b|(?:그러나|그래서|따라서|하지만|또한|그리고|그러므로|그런데|이는|이것|이러한|이런|그는|그것|그러한|이\s|그\s|해당)', re.I)
 
 
 def claim_like(sentence):
@@ -1405,6 +1407,45 @@ def apply_review(explains, essays, flagged):
 
 
 COMPOSED_LIMIT = 420      # 채점 항목을 이어 쓴 모범 답안의 최대 글자 수
+
+
+_CITE = re.compile(r'\s?\[\d{1,3}(?:\s*[,–-]\s*\d{1,3})*\](?!쪽)')
+
+
+def strip_cites(text):
+    """논문 인용 번호([1], [2, 3])를 지운다. 슬라이드에서 옮긴 문장에 남아 문제 글을 어지럽힌다. [3쪽] 같은 쪽 표시는 두지 않는다."""
+    if not isinstance(text, str) or '[' not in text:
+        return text
+    return re.sub(r' {2,}', ' ', _CITE.sub('', text)).strip()
+
+
+def tidy(result):
+    """
+    화면에 보이는 글(문제, 진술, 질문, 채점 항목, 모범 답안, 정리)에서 인용 번호를 지우고,
+    물음표로 끝나는 채점 항목(슬라이드의 질문을 그대로 옮긴 것)은 뺀다. 답이 아니라 질문이라 채점할 수 없다.
+    근거 원문(sentence, sources)은 바꾸지 않는다.
+    """
+    def item_ok(item):
+        return not item['text'].rstrip(' "”’)' + "'").endswith(('?', '？'))
+    essays = []
+    for essay in result.get('essays', []):
+        items = [dict(i, text=strip_cites(i['text'])) for i in essay.get('items', [])]
+        kept = [i for i in items if item_ok(i)]
+        if len(kept) >= MIN_ITEMS:
+            items = kept
+        out = dict(essay, question=strip_cites(essay['question']), items=items)
+        if isinstance(essay.get('answer'), dict):
+            out['answer'] = dict(essay['answer'], text=strip_cites(essay['answer'].get('text')))
+        essays.append(out)
+    notes = []
+    for block in result.get('notes', []):
+        out = dict(block, title=strip_cites(block.get('title')), points=[dict(p, text=strip_cites(p['text'])) for p in block.get('points', [])])
+        if isinstance(block.get('summary'), dict):
+            out['summary'] = dict(block['summary'], text=strip_cites(block['summary'].get('text')))
+        notes.append(out)
+    return dict(result, essays=essays, notes=notes,
+                quiz=[dict(q, text=strip_cites(q['text'])) for q in result.get('quiz', [])],
+                judges=[dict(j, text=strip_cites(j['text'])) for j in result.get('judges', [])])
 
 
 def compose_answers(result):

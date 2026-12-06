@@ -749,10 +749,7 @@
             card.appendChild(button('btn block', '문제 만들기', function () { makeLater(e.token, false); }));
         } else if (inDetail && e.mode !== 'ai' && !e.sample) card.appendChild(el('p', 'note rule-note', 'AI로 만든 자료가 없는 단원입니다. 문제와 읽을거리가 나오지 않으니, 지우고 AI 서버에서 다시 올려 주세요.'));
 
-        // 만든 직후처럼 아직 복습한 적이 없고 복습일이 오지 않았으면, 바로 풀어 볼 수 있는 버튼을 둔다
-        var firstTry = st.kind === 'waiting' && !e.sessions && it.quiz.length > 0;
         if (st.kind === 'due') card.appendChild(button('btn block', '복습 시작', function () { startSession(e.token); }));
-        else if (firstTry) card.appendChild(button('btn ghost block', '지금 한 번 풀어 보기', function () { startPractice(e.token); }));
 
         var links = el('div', 'cc-links');
         if (st.canReplan) {
@@ -761,7 +758,7 @@
         }
         if (!inDetail) {
             if (canAddUnit(it)) links.appendChild(button('text-btn', '+ 단원 추가', function () { openAddUnit(e.token); }));
-            if (!e.pending && ((st.kind === 'waiting' && (!firstTry || it.notes.length)) || st.kind === 'done_today')) links.appendChild(button('text-btn', it.notes.length ? '복습 정리 보기' : '읽을거리 보기', function () { startPreview(e.token); }));
+            if (!e.pending && (st.kind === 'waiting' || st.kind === 'done_today')) links.appendChild(button('text-btn', it.notes.length ? '복습 정리 보기' : '읽을거리 보기', function () { startPreview(e.token); }));
             links.appendChild(button('text-btn more', '일정·자료 보기', function () { openCourse(e.token); }));
         }
         if (links.childNodes.length) card.appendChild(links);
@@ -1676,7 +1673,6 @@
         renderSchedule(items);
         if (courseToken) drawCourse(items);
         if (subjectId) drawSubject(items);
-        buildPracticeSetup();
         hasCourse = items.length > 0 || emptySubjects().length > 0;
         renderNotes(items);
         drawFab();
@@ -1761,6 +1757,8 @@
         if (e.pending) return makeLater(token, true);
         var st = Course.stateOf(e.plan, e.exam_date, today);
         if (!st.current) return render();
+        if (makingMore) return;
+        if (wantsMore(e, st)) return makeMore(token);
         loadItems();      // 오늘 복습할 단원 수에 맞춰 문제 수를 정한다
         var headlines = Headlines.build(e);
         var plan = sessionPlan(e, st.items, st.current, Headlines.quiz(e));
@@ -1926,11 +1924,21 @@
         });
     }
 
+    // 제목이 원문 확인에서 빠진 묶음: 첫 항목의 이름표, 없으면 요약줄 앞부분을 제목으로 쓴다 ("정리 11"처럼 번호만 나오지 않게)
+    function noteTitle(block, number) {
+        if (block.title) return block.title;
+        var label = (block.points || []).map(function (p) { return p.label; }).filter(Boolean)[0];
+        if (label) return label;
+        var text = block.summary && block.summary.text ? String(block.summary.text) : '';
+        if (text) return text.length > 36 ? text.slice(0, 34).replace(/\s+\S*$/, '') + '…' : text;
+        return '정리 ' + number;
+    }
+
     function noteCard(block, number, material, hits) {
         var kind = KIND_NAME[block.kind] ? block.kind : 'list';
         var card = el('section', 'note-block');
         var top = el('div', 'note-top');
-        top.appendChild(el('h2', 'note-title', block.title || '정리 ' + number));
+        top.appendChild(el('h2', 'note-title', noteTitle(block, number)));
         if (kind !== 'list') top.appendChild(el('span', 'note-kind', KIND_NAME[kind]));
         card.appendChild(top);
         if (block.summary) {
@@ -2706,6 +2714,7 @@
     function making() { return $('addSubmit').disabled; }
     function openNewCourse() {
         if (!making() && unitTarget) { resetAddForm(true); restoreDraft(); }
+        if (!making()) ReadAd.track('add_open', '', 'subject');
         show('add');
     }
     function openAddUnit(token) {
@@ -2717,6 +2726,7 @@
         if (making()) return show('add');
         var sub = subjectInfo(id);
         if (!sub) return;
+        ReadAd.track('add_open', '', 'unit');
         resetAddForm(true);
         // 과목을 만드는 화면과 헷갈리지 않게, 어느 과목에 넣는 단원인지 제목에 쓴다
         $('aTitle2').textContent = '\u2018' + sub.name + '\u2019 과목에 단원 넣기';
@@ -3152,6 +3162,81 @@
         }).catch(function () { end('문제를 만드는 중에 문제가 생겼습니다. 잠시 뒤 다시 눌러 주세요.'); });
     }
 
+    /*
+     뒤 복습 회차의 새 문제: 처음에는 앞 회차에 쓸 만큼만 만들고, 2회차부터 아직 안 푼 문제가 모자라면
+     복습을 시작할 때 자료에서 문제로 덜 다룬 조각 하나를 골라 새 문제를 만든다 (이미 낸 문제의 근거 문장은 빼고 묻는다).
+     회차마다 한 번만 시도하고, 만들지 못하면 있는 문제로 그대로 복습한다.
+    */
+    var MORE_ON = false;        // 지금은 끈다: 처음 만든 문제의 질에 집중하고, 뒤 회차는 처음 만든 문제로 복습한다
+    var MORE_WHEN = 5;          // 안 푼 문제가 이보다 적으면 새 문제를 만든다
+    var makingMore = false;
+    function spaceless(s) { return String(s || '').replace(/\s+/g, ''); }
+    function usedSentences(e) {
+        var g = e.generated || {}, out = [], seen = {};
+        function add(s) { if (s && !seen[s]) { seen[s] = true; out.push(s); } }
+        (g.quiz || []).concat(g.judges || []).forEach(function (q) { add(q.sentence); });
+        (g.essays || []).forEach(function (x) { (x.items || []).forEach(function (i) { (i.sources || []).forEach(add); }); });
+        return out;
+    }
+    function wantsMore(e, st) {
+        var cur = st.current;
+        if (!MORE_ON) return false;
+        if (e.sample || e.mode !== 'ai' || !cur || cur.mock || cur.index < 1 || cur.index >= e.plan.length - 1 || e.moreAt === cur.index) return false;
+        if (!(serverState && serverState.backend === 'ai')) return false;
+        return Course.unseenOf(Headlines.quiz(e), e.memory).length < MORE_WHEN;
+    }
+    function addMore(entry, d) {
+        var g = entry.generated = entry.generated || {};
+        var seen = {};
+        Headlines.quiz(entry).forEach(function (q) { seen[Course.questionKey(q)] = true; });
+        var n = 0;
+        function put(list, item, key) {
+            if (seen[key]) return;
+            seen[key] = true;
+            g[list] = (g[list] || []).concat([Object.assign({}, item, { more: entry.moreAt })]);
+            n++;
+        }
+        (d.quiz || []).forEach(function (q) { put('quiz', q, Course.questionKey({ answer: q.answer, sentence: q.sentence })); });
+        (d.judges || []).forEach(function (j) { put('judges', j, Course.questionKey({ kind: 'judge', text: j.text })); });
+        (d.essays || []).forEach(function (x) { put('essays', x, Course.questionKey({ kind: 'essay', text: x.question })); });
+        return n;
+    }
+    function makeMore(token) {
+        var e = findEntry(token);
+        if (!e || makingMore) return;
+        var st = Course.stateOf(e.plan, e.exam_date, today);
+        e.moreAt = st.current.index;
+        save(e);
+        var parts = Course.splitParts(e.material).filter(function (p) { return p.length >= 20 && Headlines.sentences(p).length; });
+        var used = usedSentences(e), keys = used.map(spaceless);
+        // 문제로 가장 덜 다룬 조각을 고른다 (글자 수 대비 이미 쓴 문장 수)
+        var best = 0, low = Infinity;
+        parts.forEach(function (p, i) {
+            var flat = spaceless(p);
+            var score = keys.filter(function (k) { return k && flat.indexOf(k) >= 0; }).length / Math.max(1, p.length);
+            if (score < low) { low = score; best = i; }
+        });
+        var code = '';
+        try { code = localStorage.getItem(CODE_KEY) || ''; } catch (x) { /* 무시 */ }
+        var asked = ((e.generated || {}).essays || []).map(function (x) { return x.question; });
+        makingMore = true;
+        notice('이번 복습에 쓸 새 문제를 만들고 있습니다. 30초쯤 걸립니다.');
+        render();
+        function go() { makingMore = false; notice(''); startSession(token); }
+        if (!parts.length) return go();
+        RecourseServer.generate({ code: code, subject: e.subject, type: e.type, material: parts[best], avoid: used.slice(0, 200), asked: asked.slice(0, 50) }, function (job) {
+            notice('이번 복습에 쓸 새 문제를 만들고 있습니다. ' + job.seconds + '초');
+        }).then(function (res) {
+            var fresh = findEntry(token);
+            if (fresh && res.data && res.data.mode === 'ai') {
+                var n = addMore(fresh, res.data);
+                save(fresh);
+                ReadAd.track('more_made', fresh.token, 'round=' + (fresh.moreAt + 1) + ';added=' + n);
+            }
+            go();
+        }).catch(go);
+    }
+
     function mergeResults(results) {
         var ok = results.filter(function (r) { return r.data && r.data.mode === 'ai'; });
         if (!ok.length) return { reason: (results.filter(function (r) { return r.data && r.data.fallback; }).map(function (r) { return FALLBACK_REASON[r.data.fallback] || 'AI 생성에 실패했습니다'; })[0]) || (results[0] && results[0].reason) || '' };
@@ -3340,7 +3425,8 @@
                 notice(message + '단원을 만들었습니다.');
                 render();
             }
-        }).catch(function () {
+        }).catch(function (err) {
+            if (window.console) console.error(err);
             busy(false);
             failAdd('코스를 만드는 중에 문제가 생겼습니다. 다시 시도하시기 바랍니다.');
         });
@@ -3400,11 +3486,8 @@
 
         var foot1 = $('readyFoot');
         foot1.innerHTML = '';
-        foot1.appendChild(it.quiz.length
-            ? button('btn block', many ? '지금 첫 묶음 풀어 보기' : '지금 한 번 풀어 보기', function () { startPractice(e.token); })
-            : button('btn block', '읽을거리 보기', function () { startPreview(e.token); }));
+        foot1.appendChild(button('btn block', '오늘 화면으로', function () { show('today'); }));
         if (e.group) foot1.appendChild(button('btn ghost block', e.subject + ' 과목으로', function () { openSubject(groupKey(e)); }));
-        foot1.appendChild(button('btn ghost block', '오늘 화면으로', function () { show('today'); }));
         show('ready');
     }
 
@@ -3468,7 +3551,7 @@
         : '이용 기록은 이 기기에만 남고 밖으로 보내지 않습니다.';
 
     // ---------- 화면 전환 ----------
-    var TABS = ['today', 'materials', 'practice', 'info'];
+    var TABS = ['today', 'materials', 'info'];
     var current = 'today', lastTab = 'today', pushed = false, skipPop = false, hasCourse = false;
 
     function drawFab() {
@@ -3528,278 +3611,12 @@
     $('cBack').addEventListener('click', goBack);
     $('subBack').addEventListener('click', goBack);
 
-    // ---------- 연습: 일정과 별도로 원하는 만큼 반복 ----------
-    var P = { queue: [], wrong: [], idx: 0, right: 0, total: 0, scope: 'all', round: 1 };
-
-    function loadPractice() {
-        try { return JSON.parse(localStorage.getItem('readd_practice') || 'null') || { items: 0, right: 0, history: [] }; }
-        catch (e) { return { items: 0, right: 0, history: [] }; }
-    }
-    function savePractice(total, right) {
-        var d = loadPractice();
-        d.items += total; d.right += right;
-        d.history.push({ t: new Date().toISOString(), n: total, r: right });
-        d.history = d.history.slice(-20);
-        try { localStorage.setItem('readd_practice', JSON.stringify(d)); } catch (e) { /* 무시 */ }
-    }
-    function renderPracticeStats() {
-        var box = $('pStats');
-        var d = loadPractice();
-        if (!d.items) { box.hidden = true; return; }
-        box.hidden = false;
-        box.innerHTML = '';
-        box.appendChild(el('h2', 'card-title', '내 연습 기록'));
-        box.appendChild(el('p', 'card-text', '누적 ' + d.items + '문제 · 기억난 문제 ' + Math.round(d.right / d.items * 100) + '%'));
-        var bars = el('div', 'mini-bars');
-        d.history.slice(-8).forEach(function (h) {
-            var b = el('span');
-            var pct = h.n ? Math.round(h.r / h.n * 100) : 0;
-            b.style.height = Math.max(8, pct) + '%';
-            b.title = pct + '%';
-            bars.appendChild(b);
-        });
-        box.appendChild(bars);
-    }
-
-    function shuffle(a) {
-        var arr = a.slice();
-        for (var i = arr.length - 1; i > 0; i--) { var j = Math.floor(Math.random() * (i + 1)); var t = arr[i]; arr[i] = arr[j]; arr[j] = t; }
-        return arr;
-    }
-    // 문제마다 자료 번호(token)와 "지난번에 틀렸는지"를 붙인다. 틀린 기록은 일정 복습과 같이 쓴다.
-    // scope: 'all' | 과목 'g:<묶음 번호>' | 단원 'u:<묶음 번호>|<단원 이름>' | 자료 하나(token). kinds: 허용할 문제 유형(없으면 모두)
-    var KIND_NAME = { cloze: '빈칸', card: '용어·개념', judge: 'O/X', calc: '계산', essay: '서술형' };
-    var KIND_ORDER = ['cloze', 'card', 'judge', 'calc', 'essay'];
-    function kindOf(q) { return q.kind === 'judge' || q.kind === 'calc' || q.kind === 'essay' ? q.kind : (CARD_NAME[q.kind] ? 'card' : 'cloze'); }
-    function unitKeyOf(e) { var p = partOf(e); return p ? p.base : (e.unit || '단원 1'); }
-    function inScope(e, scope) {
-        if (scope === 'all' || e.token === scope || 'g:' + groupKey(e) === scope) return true;
-        if (scope.indexOf('u:') !== 0) return false;
-        var at = scope.indexOf('|');
-        return groupKey(e) === scope.slice(2, at) && unitKeyOf(e) === scope.slice(at + 1);
-    }
-    function poolFor(scope, kinds) {
-        var out = [];
-        loadEntries().forEach(function (e) {
-            if (!inScope(e, scope)) return;
-            Headlines.quiz(e).forEach(function (q) {
-                if (kinds && kinds.indexOf(kindOf(q)) < 0) return;
-                var m = e.memory[Course.questionKey(q)];
-                out.push(Object.assign({}, q, { token: e.token, flagged: !!(m && m.wrong) }));
-            });
-        });
-        return out;
-    }
-    function areaValue() { var c = document.querySelector('input[name="pArea"]:checked'); return c ? c.value : 'all'; }
-    // 과목을 고르고, 단원이 둘 이상이면 단원도 고른다
-    function pScope() {
-        var area = areaValue(), u = document.querySelector('input[name="pUnit"]:checked');
-        return $('pUnitField').hidden || !u || u.value === 'all' || area.indexOf('g:') !== 0 ? area : 'u:' + area.slice(2) + '|' + u.value.slice(2);
-    }
-    // 고른 문제 유형. 유형이 하나뿐이어서 고를 것이 없으면 null(모두)
-    function pKinds() {
-        if ($('pKindField').hidden) return null;
-        return [].map.call(document.querySelectorAll('input[name="pKind"]:checked'), function (c) { return c.value; });
-    }
-    var kindOff = {};
-    function buildUnitRow() {
-        var box = $('pUnit'), area = areaValue();
-        var cur = document.querySelector('input[name="pUnit"]:checked');
-        var keep = cur ? cur.value : 'all';
-        box.innerHTML = '';
-        $('pUnitField').hidden = true;
-        if (area.indexOf('g:') !== 0) return;
-        var names = [];
-        loadEntries().forEach(function (e) {
-            if ('g:' + groupKey(e) === area && names.indexOf(unitKeyOf(e)) < 0) names.push(unitKeyOf(e));
-        });
-        if (names.length < 2) return;
-        var opts = [{ v: 'all', t: '과목 전체' }].concat(names.map(function (n) { return { v: 'k:' + n, t: n }; }));
-        if (!opts.some(function (o) { return o.v === keep; })) keep = 'all';
-        opts.forEach(function (o) {
-            var lab = el('label'), inp = el('input');
-            inp.type = 'radio'; inp.name = 'pUnit'; inp.value = o.v; inp.checked = o.v === keep;
-            inp.addEventListener('change', function () { buildKindRow(); updatePoolNote(); });
-            lab.appendChild(inp);
-            lab.appendChild(el('span', '', o.t));
-            box.appendChild(lab);
-        });
-        $('pUnitField').hidden = false;
-    }
-    function buildKindRow() {
-        var box = $('pKind'), count = {};
-        poolFor(pScope()).forEach(function (q) { count[kindOf(q)] = (count[kindOf(q)] || 0) + 1; });
-        var kinds = KIND_ORDER.filter(function (k) { return count[k]; });
-        box.innerHTML = '';
-        $('pKindField').hidden = kinds.length < 2;
-        kinds.forEach(function (k) {
-            var lab = el('label'), inp = el('input');
-            inp.type = 'checkbox'; inp.name = 'pKind'; inp.value = k; inp.checked = !kindOff[k];
-            inp.addEventListener('change', function () { kindOff[k] = !inp.checked; updatePoolNote(); });
-            lab.appendChild(inp);
-            lab.appendChild(el('span', '', KIND_NAME[k] + ' ' + count[k]));
-            box.appendChild(lab);
-        });
-    }
-    var PRACTICE_SIZE = 10;   // 연습은 10문제로 고정. 지난번에 틀렸거나 오래된 문제를 먼저 끌어와 복습을 돕는다
-
-    function updatePoolNote() {
-        var kinds = pKinds();
-        var pool = poolFor(pScope(), kinds);
-        var flagged = pool.filter(function (q) { return q.flagged; }).length;
-        $('pPoolNote').textContent = kinds && !kinds.length ? '문제 유형을 하나 이상 골라 주세요.' : pool.length
-            ? '고른 범위에서 풀 수 있는 문제는 ' + pool.length + '개입니다.' + (flagged ? ' 지난번에 기억나지 않은 문제 ' + flagged + '개가 먼저 나옵니다.' : '')
-            : '문제를 만들 자료가 없습니다. 과목을 만들고 단원 자료를 넣어야 합니다.';
-        $('pStart').disabled = !pool.length;
-    }
-
-    function buildPracticeSetup() {
-        var box = $('pArea');
-        var keep = pScope();
-        box.innerHTML = '';
-        var opts = [{ v: 'all', t: '전체' }].concat(byGroup(loadEntries(), function (e) { return e; }).map(function (same) {
-            return same.length > 1 ? { v: 'g:' + groupKey(same[0]), t: same[0].subject, dot: groupKey(same[0]) }
-                : { v: same[0].token, t: courseTitle(same[0]), dot: groupKey(same[0]) };
-        }));
-        if (!opts.some(function (o) { return o.v === keep; })) keep = 'all';
-        opts.forEach(function (o) {
-            var lab = el('label');
-            var inp = el('input');
-            inp.type = 'radio'; inp.name = 'pArea'; inp.value = o.v; inp.checked = o.v === keep;
-            inp.addEventListener('change', function () { buildUnitRow(); buildKindRow(); updatePoolNote(); });
-            lab.appendChild(inp);
-            var chip = el('span');
-            if (o.dot) {
-                var dot = el('i', 'p-dot');
-                dot.style.background = subjectColor(o.dot);
-                chip.appendChild(dot);
-            }
-            chip.appendChild(document.createTextNode(o.t));
-            lab.appendChild(chip);
-            box.appendChild(lab);
-        });
-        buildUnitRow();
-        buildKindRow();
-        updatePoolNote();
-        renderPracticeStats();
-        // 코스가 하나도 없으면 눌리지 않는 설정 대신 안내를 보여 준다
-        var none = opts.length === 1;
-        $('pEmpty').hidden = !none;
-        if (none) { $('pSetup').hidden = true; $('pRun').hidden = true; $('pDone').hidden = true; }
-        else if ($('pRun').hidden && $('pDone').hidden) $('pSetup').hidden = false;
-    }
-
-    function pShow(which) {
-        $('pSetup').hidden = which !== 'setup';
-        $('pRun').hidden = which !== 'run';
-        $('pDone').hidden = which !== 'done';
-        window.scrollTo(0, 0);
-    }
-    function startRound(list) {
-        P.queue = list; P.wrong = []; P.idx = 0; P.right = 0; P.total = list.length;
-        pShow('run');
-        showQuestion();
-    }
-    function showQuestion() {
-        var q = P.queue[P.idx];
-        $('pBar').style.width = (P.idx / P.total * 100) + '%';
-        $('pCount').textContent = (P.idx + 1) + ' / ' + P.total + (P.round > 1 ? ' · 다시 풀기' : '');
-        var essay = isEssay(q), judged = isJudge(q) || isCalc(q);
-        $('pCard').hidden = essay || judged;
-        $('pEssay').innerHTML = '';
-        $('pReveal').textContent = essay ? '채점 기준 보기' : '정답 보기';
-        $('pWrong').hidden = essay || judged;
-        $('pRight').textContent = '기억났습니다';
-        P.essay = null;
-        P.judged = null;
-        if (judged) {
-            var owner0 = findEntry(q.token);
-            var picked = function (ok) {
-                P.judged = ok;
-                $('pRight').textContent = '다음';
-                $('pReveal').hidden = true;
-                $('pJudge').hidden = false;
-            };
-            $('pEssay').appendChild(isCalc(q) ? calcBox(q, picked) : judgeBox(q, owner0 ? owner0.material : '', picked));
-        } else if (essay) {
-            var owner = findEntry(q.token);
-            P.essay = essayBox(q, owner ? owner.material : '', labelEssay, function () { $('pReveal').hidden = true; $('pJudge').hidden = false; labelEssay(); });
-            $('pEssay').appendChild(P.essay.node);
-            labelEssay();
-        } else {
-            var box = $('pQ');
-            box.innerHTML = '';
-            Array.prototype.slice.call(questionNode(q.text).childNodes).forEach(function (n) { box.appendChild(n); });
-        }
-        $('pAnswer').hidden = true;
-        $('pReveal').hidden = judged;
-        $('pJudge').hidden = true;
-    }
-    function labelEssay() {
-        if (P.essay) $('pRight').textContent = '채점 완료 · ' + P.essay.checked() + ' / ' + P.essay.total;
-    }
-    function judge(right) {
-        var q = P.queue[P.idx];
-        if (right) P.right++; else P.wrong.push(q);
-        var e = findEntry(q.token);
-        if (e && P.round === 1) {
-            remember(e, q, right, e.sessions || 0);
-            save(e);
-        }
-        P.idx++;
-        if (P.idx < P.total) return showQuestion();
-        $('pBar').style.width = '100%';
-        savePractice(P.total, P.right);
-        $('pResultTitle').textContent = P.total + '문제 중 ' + P.right + '문제가 기억났습니다';
-        $('pResultText').textContent = P.wrong.length
-            ? '기억나지 않은 문제 ' + P.wrong.length + '개는 다음 연습과 다음 복습 회차에서 먼저 나옵니다. 지금 바로 다시 풀 수도 있습니다.'
-            : '전부 기억났습니다.';
-        $('pRetry').hidden = !P.wrong.length;
-        pShow('done');
-        ReadAd.track('practice_done', P.scope === 'all' ? '' : P.scope, 'items=' + P.total + ';right=' + P.right + ';round=' + P.round);
-        render();
-    }
-
-    // 지난번에 틀린 문제를 앞에 두고 섞는다
-    function practiceOrder(pool) {
-        return shuffle(pool.filter(function (q) { return q.flagged; })).concat(shuffle(pool.filter(function (q) { return !q.flagged; })));
-    }
-    // 코스 화면의 "지금 한 번 풀어 보기": 그 코스 문제를 10개까지 바로 푼다 (복습 회차로 세지 않는다)
-    function startPractice(token) {
-        var pool = poolFor(token);
-        if (!pool.length) return;
-        show('practice');
-        P.scope = token; P.round = 1;
-        startRound(practiceOrder(pool).slice(0, 10));
-    }
-
-    $('pReveal').addEventListener('click', function () {
-        var q = P.queue[P.idx];
-        if (P.essay) P.essay.reveal();
-        else {
-            $('pA').textContent = q.answer;
-            $('pFull').textContent = q.sentence;
-            $('pAnswer').hidden = false;
-        }
-        $('pReveal').hidden = true;
-        $('pJudge').hidden = false;
-    });
-    // 서술형은 항목을 모두 표시했을 때만 기억한 것으로 센다
-    $('pRight').addEventListener('click', function () { judge(P.judged != null ? P.judged : P.essay ? P.essay.checked() === P.essay.total : true); });
-    $('pWrong').addEventListener('click', function () { judge(false); });
-    $('pStart').addEventListener('click', function () {
-        P.scope = pScope(); P.round = 1;
-        var list = practiceOrder(poolFor(P.scope, pKinds()));
-        startRound(list.slice(0, Math.min(PRACTICE_SIZE, list.length)));
-    });
-    $('pRetry').addEventListener('click', function () { P.round++; startRound(shuffle(P.wrong)); });
-    $('pAgain').addEventListener('click', function () { buildPracticeSetup(); pShow('setup'); });
-
     // ---------- 샘플 ----------
     var SAMPLE_TEXT = '한계효용 체감의 법칙은 같은 재화를 계속 소비할수록 추가 한 단위에서 얻는 만족이 줄어든다는 법칙이다. 총효용은 늘어나지만 증가 폭은 점점 작아진다. 이 법칙은 수요곡선이 우하향하는 이유를 설명하는 출발점이 된다. 물과 다이아몬드의 역설도 한계효용으로 설명할 수 있다.';
 
     $('sampleBtn').addEventListener('click', function () {
         if (loadEntries().some(function (e) { return e.sample; })) return;
+        ReadAd.track('sample_start', '', '');
         // "오늘 1차 복습"이 도착한 화면이 보이도록 하루 전에 등록한 자료로 만든다. 과목 3개, 단원 7개
         var created = Course.addDays(today, -1);
         var exams = { '미시경제학': Course.addDays(today, 14), '심리학개론': Course.addDays(today, 21) };

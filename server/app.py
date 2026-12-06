@@ -160,9 +160,10 @@ def run_model(backend, sentences, material_type, subject, deadline=None):
                 essay_ratio = replaced / items if items else 0
                 copy_wrong = total >= COPY_MIN_POINTS and ratio > COPY_RETRY_AT
                 essay_wrong = items >= ESSAY_MIN_ITEMS and essay_ratio > ESSAY_RETRY_AT
-                few = len(sentences) >= ESSAY_FEW_SENTENCES and 0 < len(result['essays']) < ESSAY_MIN_COUNT      # 사실만 나열한 자료는 서술형이 없을 수 있다
+                need = min(ESSAY_MIN_COUNT, verify.review_limits(sentences)[1])      # 상한이 더 낮으면 상한까지만 바란다
+                few = len(sentences) >= ESSAY_FEW_SENTENCES and 0 < len(result['essays']) < need      # 사실만 나열한 자료는 서술형이 없을 수 있다
                 score = ((ratio if total >= COPY_MIN_POINTS else 0) + (essay_ratio if items >= ESSAY_MIN_ITEMS else 0)
-                         + (0.34 * (ESSAY_MIN_COUNT - len(result['essays'])) if few else 0))
+                         + (0.34 * (need - len(result['essays'])) if few else 0))
                 # 덜 옮긴 쪽을 쓴다. 단 서술형 문제가 둘 넘게 줄어든 쪽은 범위가 좁아지므로 쓰지 않는다
                 if best is None or (score < best[0] and len(result['essays']) + 2 > len(best[1]['essays'])):
                     best = (score, result)
@@ -364,51 +365,97 @@ def as_list(backend):
     return list(backend) if isinstance(backend, (list, tuple)) else [backend]
 
 
-def build_course(backends, sentences, material_type, subject, time_budget=None, formulas=(), enrich=True):
-    """backends를 앞에서부터 쓰고, 하나도 쓸 만한 결과를 주지 못하면 Kiwi로 만든다. 자료에 수식(formulas)이 있으면 계산 문제도 만든다."""
+MORE_MIN_SENTENCES = 8     # 새 문제를 만들 때 아직 문제로 쓰지 않은 문장이 이보다 적으면 자료 전체를 보낸다
+MAX_AVOID = 200            # 이미 낸 문제의 근거 문장을 받는 최대 개수
+MAX_AVOID_LENGTH = 400
+
+
+def unused_sentences(sentences, avoid):
+    """이미 문제로 쓴 문장(avoid)을 뺀 문장 목록. 남는 것이 너무 적으면 전체를 그대로 쓴다."""
+    taken = {' '.join(str(a).split()) for a in avoid}
+    keep = [i for i, s in enumerate(sentences) if ' '.join(s.split()) not in taken]
+    if len(keep) < MORE_MIN_SENTENCES:
+        return sentences
+    return verify.subset(sentences, keep)
+
+
+def only_new(result, avoid, asked):
+    """새 문제 만들기의 결과에서 이미 있는 문제(같은 근거 문장, 비슷한 서술형 질문)를 빼고 문제만 남긴다."""
+    taken = {' '.join(str(a).split()) for a in avoid}
+    fresh = lambda x: ' '.join(x['sentence'].split()) not in taken
+    essays = [e for e in result.get('essays', []) if all(verify.similarity(e['question'], q) < 0.6 for q in asked)]
+    return dict(result, notes=[], headlines=[], essays=essays,
+                quiz=[q for q in result.get('quiz', []) if fresh(q)], judges=[j for j in result.get('judges', []) if fresh(j)])
+
+
+def build_course(backends, sentences, material_type, subject, time_budget=None, formulas=(), enrich=False, maths=False, gaps=True,
+                 avoid=(), asked=()):
+    """
+    backends를 앞에서부터 쓰고, 하나도 쓸 만한 결과를 주지 못하면 Kiwi로 만든다.
+    기본은 제출한 기술 범위(복습 정리, 빈칸, O/X, 서술형과 원문 확인)만 만들되, 질을 위해 빠진 범위 다시 묻기(gaps),
+    고쳐 쓰기, 빈칸 검수는 한다. 계산 문제(maths)와 AI 보충(enrich)은 제출 범위 밖이라 기본으로 끈다.
+    avoid(이미 낸 문제의 근거 문장)가 있으면 뒤 복습 회차에 쓸 새 문제를 만든다: 아직 문제로 쓰지 않은 문장 위주로 묻고,
+    이미 있는 문제와 겹치는 것은 빼고 문제만 돌려준다.
+    """
     started = time.monotonic()
     deadline = started + time_budget if time_budget else None
+    more = bool(avoid)
+    asked = [str(q) for q in asked][:MAX_AVOID]
+    material = unused_sentences(sentences, avoid) if more else sentences
     reason, attempts = '', 0
-    # 계산 문제는 정리·문제 만들기와 겹치지 않으므로 동시에 시작해 기다리는 시간을 줄인다
+    # 계산 문제와 AI 보충은 정리·문제 만들기와 겹치지 않으므로 동시에 시작해 기다리는 시간을 줄인다
     pool, math_job, enrich_job = None, None, None
     first = as_list(backends)[:1]
-    if first:
+    want_math = maths and (formulas or generator.has_numbers(sentences))
+    if first and (want_math or enrich):
         pool = ThreadPoolExecutor(max_workers=2)
-        if formulas or generator.has_numbers(sentences):
+        if want_math:
             math_job = pool.submit(run_math, first[0], sentences, list(formulas or ()), subject, deadline)
         if enrich:
             enrich_job = pool.submit(run_enrich, first[0], sentences, subject, deadline)
     for backend in as_list(backends):
         if attempts and deadline and time.monotonic() > deadline:
             break
-        result, reason, tried = run_model(backend, sentences, material_type, subject, deadline)
+        result, reason, tried = run_model(backend, material, material_type, subject, deadline)
         attempts += tried
         if result:
-            result, gap_added, gap_regions = fill_gaps(backend, result, sentences, material_type, subject, deadline)
-            result, repaired = run_repair(backend, result, sentences, subject, deadline)
+            gap_added = gap_regions = 0
+            if gaps and not more:
+                result, gap_added, gap_regions = fill_gaps(backend, result, material, material_type, subject, deadline)
+            result, repaired = run_repair(backend, result, material, subject, deadline)
+            result = verify.tidy(result)
             result, composed = verify.compose_answers(result)
-            result, code_judges = verify.add_code_judges(result, sentences)
+            result, code_judges = verify.add_code_judges(result, material)
             result, dropped_quality = run_quality(backend, result, deadline)
-            result, added = verify.top_up(result, sentences)
-            total, copied = verify.copy_stats(result)
-            if math_job is not None and backend is first[0]:
-                maths, rejected_m = math_job.result()
+            if more:
+                result, added = only_new(result, avoid, asked), {'headlines': 0, 'quiz': 0}
             else:
-                maths, rejected_m = run_math(backend, sentences, list(formulas or ()), subject, deadline)
+                result, added = verify.top_up(result, sentences)
+            total, copied = verify.copy_stats(result)
+            maths_out, rejected_m, explains, extra, rejected_x = [], [], [], [], []
+            if math_job is not None and backend is first[0]:
+                maths_out, rejected_m = math_job.result()
+            elif want_math:
+                maths_out, rejected_m = run_math(backend, sentences, list(formulas or ()), subject, deadline)
             if enrich_job is not None and backend is first[0]:
                 explains, extra, rejected_x = enrich_job.result()
             elif enrich:
                 explains, extra, rejected_x = run_enrich(backend, sentences, subject, deadline)
-            else:
-                explains, extra, rejected_x = [], [], []
-            asked = [e['question'] for e in result.get('essays', [])]
-            extra = [e for e in extra if all(verify.similarity(e['question'], q) < 0.6 for q in asked)]
+            questions = [e['question'] for e in result.get('essays', [])] + asked
+            extra = [e for e in extra if all(verify.similarity(e['question'], q) < 0.6 for q in questions)]
             if pool:
                 pool.shutdown(wait=False)
             result = dict(result, rejected=dict(result['rejected'], maths=rejected_m, enrich=rejected_x, quality=dropped_quality))
             return {'ok': True, 'mode': 'ai', 'model': backend.name, 'attempts': attempts, 'topped_up': added, 'code_judges': code_judges, 'repaired': repaired, 'composed_answers': composed, 'gap_regions': gap_regions, 'gap_added': gap_added,
-                    'note_points': total, 'note_copied': copied, 'maths': maths, 'explains': explains, 'extra_essays': extra,
+                    'note_points': total, 'note_copied': copied, 'maths': maths_out, 'explains': explains, 'extra_essays': extra, 'more': more,
                     'ms': int((time.monotonic() - started) * 1000), **result}
+    if pool:
+        pool.shutdown(wait=False)
+    if more:
+        # 새 문제를 AI로 만들지 못했으면 아무것도 더하지 않는다 (규칙 방식 빈칸은 맥락이 없어 뒤 회차에 넣지 않는다)
+        return {'ok': True, 'mode': 'kiwi', 'model': '', 'fallback': reason or 'model_error', 'attempts': attempts, 'more': True,
+                'maths': [], 'explains': [], 'extra_essays': [], 'headlines': [], 'notes': [], 'quiz': [], 'essays': [], 'judges': [],
+                'rejected': {}, 'ms': int((time.monotonic() - started) * 1000)}
     return {'ok': True, 'mode': 'kiwi', 'model': '', 'fallback': reason, 'attempts': attempts, 'maths': [], 'explains': [], 'extra_essays': [],
             'ms': int((time.monotonic() - started) * 1000), **verify.kiwi_course(sentences)}
 
@@ -476,8 +523,8 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
             return False
         return urlsplit(origin).netloc != request.headers.get('host')
 
-    def create(sentences, material_type, subject, use_ai, formulas=()):
-        result = build_course(models if use_ai else [], sentences, material_type, subject, budget, formulas)
+    def create(sentences, material_type, subject, use_ai, formulas=(), avoid=(), asked=()):
+        result = build_course(models if use_ai else [], sentences, material_type, subject, budget, formulas, avoid=avoid, asked=asked)
         if models and not use_ai:
             result['fallback'] = 'quota'
         return result
@@ -487,11 +534,11 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
         for key in [k for k, j in jobs.items() if j['finished'] and now - j['finished'] > JOB_TTL]:
             del jobs[key]
 
-    def work(job_id, sentences, material_type, subject, use_ai, formulas=()):
+    def work(job_id, sentences, material_type, subject, use_ai, formulas=(), avoid=(), asked=()):
         with jobs_lock:
             jobs[job_id]['status'] = 'running'
         try:
-            result = create(sentences, material_type, subject, use_ai, formulas)
+            result = create(sentences, material_type, subject, use_ai, formulas, avoid, asked)
         except Exception as error:
             log.error('생성 작업 실패: %s', type(error).__name__)
             result = {'ok': False, 'error': 'server_error'}
@@ -553,6 +600,13 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
         if not sentences:
             return reply(400, {'ok': False, 'error': 'bad_input'})
         formulas = verify.extract_formulas(material)
+        # 뒤 복습 회차의 새 문제: 이미 낸 문제의 근거 문장(avoid)과 서술형 질문(asked)
+        def texts(name):
+            value = body.get(name)
+            if not isinstance(value, list):
+                return []
+            return [' '.join(str(v).split())[:MAX_AVOID_LENGTH] for v in value[:MAX_AVOID] if isinstance(v, str) and v.strip()]
+        avoid, asked = texts('avoid'), texts('asked')
 
         client = client_of(request)
         if quota:
@@ -560,14 +614,14 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
                 return reply(429, {'ok': False, 'error': 'rate_limited'})
         elif accepted.full():
             return reply(429, {'ok': False, 'error': 'rate_limited'})
-        # 오늘 한도를 넘으면 거절하지 않고, 비용이 들지 않는 Kiwi로 만든다
+        # 오늘 한도를 넘으면 거절하지 않고, 비용이 들지 않는 Kiwi로 만든다 (새 문제 만들기는 아무것도 더하지 않는다)
         use_ai = bool(models) and (not quota or quota.take(client))
 
         if serverless:
             if not running.acquire(blocking=False):
                 return reply(429, {'ok': False, 'error': 'busy'})
             try:
-                result = await run_in_threadpool(create, sentences, material_type, subject, use_ai, formulas)
+                result = await run_in_threadpool(create, sentences, material_type, subject, use_ai, formulas, avoid, asked)
             except Exception as error:
                 log.error('생성 실패: %s', type(error).__name__)
                 return reply(500, {'ok': False, 'error': 'server_error'})
@@ -582,7 +636,7 @@ def create_app(backend=None, access_code=None, origins=None, serve_web=True,
             job_id = secrets.token_urlsafe(16)      # 추측할 수 없는 번호라 결과 확인에는 코드가 필요 없다
             jobs[job_id] = {'status': 'queued', 'result': None, 'finished': 0, 'order': next(sequence)}
         accepted.add()
-        worker.submit(work, job_id, sentences, material_type, subject, use_ai, formulas)
+        worker.submit(work, job_id, sentences, material_type, subject, use_ai, formulas, avoid, asked)
         return reply(202, {'ok': True, 'job': job_id})
 
     @app.post('/api/grade')

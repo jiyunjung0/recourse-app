@@ -146,63 +146,6 @@
             </div>
         </section>
 
-        <!-- 연습 -->
-        <section class="view" id="view-practice">
-            <h1 class="app-h1">문제 연습</h1>
-
-            <div class="empty" id="pEmpty" hidden>
-                <svg class="empty-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16 5l3 3L8 19l-4 1zM14 7l3 3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                <p class="empty-title">연습할 문제가 아직 없습니다</p>
-                <p class="empty-text">코스를 만들면 자료에서 나온 문제를 일정과 상관없이 연습할 수 있습니다.</p>
-                <button type="button" class="btn block" data-add>과목 만들기</button>
-            </div>
-
-            <div id="pSetup">
-                <div class="card" id="pStats" hidden></div>
-                <fieldset class="field">
-                    <legend>과목</legend>
-                    <div class="seg" id="pArea"></div>
-                </fieldset>
-                <fieldset class="field" id="pUnitField" hidden>
-                    <legend>단원</legend>
-                    <div class="seg" id="pUnit"></div>
-                </fieldset>
-                <fieldset class="field" id="pKindField" hidden>
-                    <legend>문제 유형 (여러 개 고를 수 있습니다)</legend>
-                    <div class="seg" id="pKind"></div>
-                </fieldset>
-                <p class="note" id="pPoolNote"></p>
-                <button type="button" class="btn block" id="pStart">연습 시작</button>
-            </div>
-
-            <div id="pRun" hidden>
-                <div class="p-progress"><span id="pBar"></span></div>
-                <p class="p-count" id="pCount"></p>
-                <div class="p-card" id="pCard">
-                    <p class="p-q" id="pQ"></p>
-                    <div class="p-answer" id="pAnswer" hidden>
-                        <p class="p-a"><strong id="pA"></strong></p>
-                        <p class="p-full" id="pFull"></p>
-                    </div>
-                </div>
-                <div id="pEssay"></div>
-                <button type="button" class="btn block" id="pReveal">정답 보기</button>
-                <div class="p-judge" id="pJudge" hidden>
-                    <button type="button" class="btn ghost" id="pWrong">다음 복습에 다시 보기</button>
-                    <button type="button" class="btn" id="pRight">기억났습니다</button>
-                </div>
-            </div>
-
-            <div id="pDone" hidden>
-                <div class="card p-result">
-                    <h2 class="card-title" id="pResultTitle"></h2>
-                    <p class="card-text" id="pResultText"></p>
-                </div>
-                <button type="button" class="btn block" id="pRetry" hidden>표시한 문제만 지금 다시 풀기</button>
-                <button type="button" class="btn ghost block p-gap" id="pAgain">처음으로</button>
-            </div>
-        </section>
-
         <!-- 복습 화면: 회차에 맞는 자료를 순서대로 -->
         <section class="view flow" id="view-session">
             <div class="screen-bar">

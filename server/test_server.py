@@ -314,7 +314,7 @@ class ReviewPackTest(unittest.TestCase):
         items = [point(sentences[0], 1), point(sentences[1], 2)]
         essays = [{'type': 'x', 'question': f'{i}번째 설명이 정리한 것은 무엇인지 쓰시오.', 'items': items} for i in range(3)]
         result = verify.verify(sentences, {'essays': essays, 'quizzes': quizzes})
-        self.assertEqual((len(result['essays']), len(result['quiz'])), (3, 17))
+        self.assertEqual((len(result['essays']), len(result['quiz'])), (3, verify.limits(sentences)[1] - 3))
         self.assertEqual(result['essays'][0]['type'], 'explain')
         few = verify.verify(sentences, {'essays': essays, 'quizzes': quizzes[:2]})
         filled, added = verify.top_up(few, sentences)
@@ -575,7 +575,7 @@ class EssayCountTest(unittest.TestCase):
     def test_too_few_essays_get_one_more_try_and_the_fuller_answer_is_used(self):
         fake = Fake(self.output(self.ONE), self.output(self.ONE, self.TWO, self.THREE))
         result, reason, tried = server_app.run_model(fake, self.SENTENCES, 'concept', '딥러닝')
-        self.assertEqual((reason, tried, len(fake.calls), len(result['essays'])), ('', 2, 2, 3))
+        self.assertEqual((reason, tried, len(fake.calls), len(result['essays'])), ('', 2, 2, verify.review_limits(self.SENTENCES)[1]))
         self.assertIn(generator.ESSAY_FEW_NOTE, fake.calls[1][-1]['content'])
 
     def test_enough_essays_are_asked_only_once(self):
@@ -583,8 +583,14 @@ class EssayCountTest(unittest.TestCase):
         self.assertEqual(server_app.run_model(fake, self.SENTENCES, 'concept', '딥러닝')[2], 1)
 
     def test_the_first_answer_is_kept_when_the_retry_has_fewer_essays(self):
-        fake = Fake(self.output(self.ONE, self.TWO), self.output(self.ONE))
-        result, _, tried = server_app.run_model(fake, self.SENTENCES, 'concept', '딥러닝')
+        # 이 자료의 서술형 상한이 2라 두 개면 다시 묻지 않는다. 상한을 3으로 올려 다시 묻게 한 뒤, 덜 낸 두 번째 답은 쓰지 않는지 본다
+        original = verify.REVIEW_SIZES
+        verify.REVIEW_SIZES = [(10 ** 9, 5, 3)]
+        try:
+            fake = Fake(self.output(self.ONE, self.TWO), self.output(self.ONE))
+            result, _, tried = server_app.run_model(fake, self.SENTENCES, 'concept', '딥러닝')
+        finally:
+            verify.REVIEW_SIZES = original
         self.assertEqual((tried, len(result['essays'])), (2, 2))
 
     def test_short_material_is_not_pushed_for_more_essays(self):
@@ -1087,9 +1093,9 @@ class EssayDepthTest(unittest.TestCase):
             self.assertIn(phrase, generator.SYSTEM)
 
     def test_more_essays_are_allowed_per_unit(self):
-        self.assertEqual(verify.review_limits(['가' * 100])[1], 3)
-        self.assertEqual(verify.review_limits(['가' * 3000])[1], 6)
-        self.assertEqual(verify.review_limits(['가' * 9000])[1], 8)
+        self.assertEqual(verify.review_limits(['가' * 100])[1], 2)
+        self.assertEqual(verify.review_limits(['가' * 3000])[1], 4)
+        self.assertEqual(verify.review_limits(['가' * 9000])[1], 5)
 
 
 class CoverageTest(unittest.TestCase):
@@ -1407,8 +1413,8 @@ def long_material(count=120):
 
 class LongMaterialTest(unittest.TestCase):
     def test_limits_grow_with_length(self):
-        self.assertEqual(verify.limits(S), (8, 20))
-        self.assertEqual(verify.limits(verify.split_sentences(long_material(180))), (12, 20))
+        self.assertEqual(verify.limits(S), (8, 12))
+        self.assertEqual(verify.limits(verify.split_sentences(long_material(180))), (12, 15))
 
     def test_picks_come_from_the_whole_document_in_order(self):
         sentences = verify.split_sentences(long_material(120))
@@ -1427,7 +1433,7 @@ class LongMaterialTest(unittest.TestCase):
 
     def test_prompt_states_the_limits_once(self):
         system = generator.build_messages(S, 'fact', '한국사')[0]['content']
-        for wanted in ('3개까지의 묶음', '): 3개까지.', '정답을 20개까지', '정의 한 문장으로 답이 끝나는 질문은 내지 않는다', '명사나 명사구여야'):
+        for wanted in ('3개까지의 묶음', '): 2개까지.', '정답을 8개까지', '정의 한 문장으로 답이 끝나는 질문은 내지 않는다', '명사나 명사구여야'):
             self.assertIn(wanted, system)
         self.assertNotIn('_limit', system)
 
@@ -2180,3 +2186,52 @@ class EnrichTests(unittest.TestCase):
     def test_short_material_gets_no_supplement(self):
         out = server_app.run_enrich(object(), self.S[:3], '확률')
         self.assertEqual(out, ([], [], []))
+
+
+class CoreOnlyAndMoreTest(unittest.TestCase):
+    """처음 만들 때는 정리·빈칸·O/X·서술형만 만들고(계산·AI 보충은 부르지 않는다), 뒤 회차의 새 문제는 이미 낸 것과 겹치지 않게 한다."""
+    SENTENCES = verify.split_sentences(long_material(30))
+
+    def output(self, quiz_nos):
+        return json.dumps({'quizzes': [{'sentence_no': n, 'answer': self.SENTENCES[n - 1].split('에')[0]} for n in quiz_nos]}, ensure_ascii=False)
+
+    def test_first_build_calls_the_model_only_for_the_core_set(self):
+        fake = Fake(self.output([1, 2, 3]))
+        result = server_app.build_course([fake], self.SENTENCES, 'concept', '한국사')
+        self.assertEqual(result['mode'], 'ai')
+        self.assertEqual((result['maths'], result['explains'], result['extra_essays']), ([], [], []))
+        asked = ' '.join(m[0]['content'][:40] for m in fake.calls)
+        self.assertNotIn('계산', asked)
+        self.assertLessEqual(len(fake.calls), 4)      # 본 생성(+다시 묻기), 고쳐 쓰기, 빈칸 검수까지만
+
+    def test_more_questions_skip_sentences_already_used(self):
+        used = [self.SENTENCES[0], self.SENTENCES[1]]
+        fake = Fake(self.output([1, 2, 3, 4]))
+        result = server_app.build_course([fake], self.SENTENCES, 'concept', '한국사', avoid=used)
+        self.assertTrue(result['more'])
+        self.assertEqual(result['notes'], [])
+        self.assertFalse({q['sentence'] for q in result['quiz']} & set(used))
+        sent = fake.calls[0][1]['content']
+        self.assertNotIn(self.SENTENCES[0], sent)      # 이미 쓴 문장은 보내지 않는다
+
+    def test_more_questions_add_nothing_when_the_model_fails(self):
+        result = server_app.build_course([Fake(RuntimeError('down'))], self.SENTENCES, 'concept', '한국사', avoid=[self.SENTENCES[0]])
+        self.assertEqual((result['mode'], result['quiz'], result['essays'], result['judges']), ('kiwi', [], [], []))
+
+    def test_tidy_drops_citation_numbers_and_question_items(self):
+        essay = {'question': 'How is adaptive RAG learned [1]?', 'items': [
+            {'text': 'Self-RAG uses SFT.', 'sources': []}, {'text': 'Search-R1 uses RL.', 'sources': []},
+            {'text': 'Can it be improved, similar to RLHF[2]?', 'sources': []}]}
+        out = verify.tidy({'essays': [essay], 'quiz': [{'text': '____ [1] is a framework', 'answer': 'X', 'sentence': 'X [1] is a framework'}]})
+        self.assertEqual([i['text'] for i in out['essays'][0]['items']], ['Self-RAG uses SFT.', 'Search-R1 uses RL.'])
+        self.assertEqual(out['essays'][0]['question'], 'How is adaptive RAG learned?')
+        self.assertEqual(out['quiz'][0]['text'], '____ is a framework')
+        self.assertEqual(out['quiz'][0]['sentence'], 'X [1] is a framework')      # 근거 원문은 그대로
+        self.assertEqual(verify.strip_cites('[3쪽] 본문'), '[3쪽] 본문')
+
+    def test_generate_accepts_the_avoid_list(self):
+        client = TestClient(server_app.create_app(Fake(self.output([1, 2, 3])), serve_web=False))
+        response = client.post('/api/generate', json={'subject': '한국사', 'type': 'concept', 'material': long_material(30),
+                                                      'avoid': [self.SENTENCES[0]], 'asked': ['질문']})
+        body = wait(client, response)
+        self.assertTrue(body['more'])

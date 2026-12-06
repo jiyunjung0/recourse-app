@@ -132,19 +132,19 @@ def build():
     assert list(sentences) == SENTENCES, '문장 나누기가 달라졌다'
     formulas = verify.extract_formulas(MATERIAL)
     assert formulas == [FORMULA], '수식 줄을 찾지 못했다'
-    maths, rejected_maths = verify.check_maths(formulas, RAW_MATHS)
-    if rejected_maths or len(maths) != len(RAW_MATHS):
-        raise SystemExit('계산 문제가 확인에서 떨어졌다: ' + json.dumps(rejected_maths, ensure_ascii=False))
-    result = verify.verify(sentences, RAW)
+    # 앱이 처음에 만드는 개수와 같게 자른다 (O/X와 빈칸의 상한). 계산 문제는 지금 앱이 만들지 않으므로 넣지 않는다
+    judges = RAW['judges'][:verify.judge_limit(sentences)]
+    room = verify.limits(sentences)[1] - len(RAW['essays']) - len(judges)
+    raw = dict(RAW, judges=judges, quizzes=RAW['quizzes'][:room])
+    result = verify.verify(sentences, raw)
     rejected = {k: v for k, v in result.pop('rejected').items() if v}
-    if rejected or len(result['judges']) != len(RAW['judges']) or len(result['quiz']) != len(RAW['quizzes']):
+    if rejected or len(result['judges']) != len(raw['judges']) or len(result['quiz']) != len(raw['quizzes']):
         raise SystemExit('원문 확인에서 떨어진 항목이 있다: ' + json.dumps(rejected, ensure_ascii=False)
-                         + f" (O/X {len(result['judges'])}/{len(RAW['judges'])}, 빈칸 {len(result['quiz'])}/{len(RAW['quizzes'])}, "
+                         + f" (O/X {len(result['judges'])}/{len(raw['judges'])}, 빈칸 {len(result['quiz'])}/{len(raw['quizzes'])}, "
                          f"서술형 {len(result['essays'])}/{len(RAW['essays'])}, 정리 {len(result['notes'])}/{len(RAW['notes'])})")
     if len(result['essays']) != len(RAW['essays']) or any('answer' not in e for e in result['essays']):
         raise SystemExit('서술형이나 모범 답안이 확인에서 떨어졌다')
     result['headlines'] = []
-    result['maths'] = maths
     data = {'subject': SUBJECT, 'unit': UNIT, 'material': MATERIAL, 'generated': result}
     return ('/* 샘플 단원. tools/build_sample.py 가 만든다. 직접 고치지 않는다. */\n'
             'window.RecourseSample = ' + json.dumps(data, ensure_ascii=False, indent=1) + ';\n')
