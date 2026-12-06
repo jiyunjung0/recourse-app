@@ -454,6 +454,38 @@ class RestatedItemTest(unittest.TestCase):
         self.assertEqual(answer.count('훈민정음'), 1)
 
 
+class KoreanFragmentTest(unittest.TestCase):
+    """쪽이 바뀌며 앞 문장에서 떨어져 나온 한국어 뒷부분은 문장으로 쓰지 않는다"""
+    def test_a_line_that_starts_with_a_particle_is_dropped(self):
+        text = '국회의원의 입법행위는 예외적으로만 배상 대상이 된다.\n에도 불구하고 그 입법에 필요한 상당한 기간이 경과하도록 이행하지 아니하는 경우에는 위법하다.\n법관의 재판은 특별한 사정이 있어야 배상 대상이 된다.'
+        sentences = verify.split_sentences(text)
+        self.assertEqual(len(sentences), 2)
+        self.assertFalse(any(s.startswith('에도') for s in sentences))
+
+    def test_ordinary_sentences_that_start_with_similar_letters_stay(self):
+        sentences = verify.split_sentences('에너지는 보존된다고 본다.\n에어컨은 전기를 쓰는 기기이다.\n로봇은 사람을 돕는 기계라고 한다.')
+        self.assertEqual(len(sentences), 3)
+
+    def test_the_title_rule_does_not_apply_to_short_headings(self):
+        self.assertFalse(verify.is_broken('에서 보기', False, False, is_title=True))
+
+
+class QuizMarkTest(unittest.TestCase):
+    """원문 줄머리의 ③ 같은 번호는 빈칸 문제 글에 남지 않는다"""
+    def test_leading_list_number_is_left_out_of_the_question_but_not_the_source(self):
+        source = '③ 국가배상법은 사경제작용으로 인한 배상책임을 규정하지 않는다.'
+        quiz, _ = verify.check_quiz([source], {'sentence_no': 1, 'answer': '사경제작용'})
+        self.assertEqual(quiz['text'], '국가배상법은 ____으로 인한 배상책임을 규정하지 않는다.')
+        self.assertEqual(quiz['sentence'], source)
+
+    def test_a_sentence_without_a_number_is_unchanged(self):
+        quiz, _ = verify.check_quiz(['국가배상법은 사경제작용으로 인한 배상책임을 규정하지 않는다.'], {'sentence_no': 1, 'answer': '사경제작용'})
+        self.assertTrue(quiz['text'].startswith('국가배상법은 ____'))
+
+    def test_the_prompt_forbids_leaning_on_figure_positions(self):
+        self.assertIn('2nd screen', generator.SYSTEM)
+
+
 class CopyRetryTest(unittest.TestCase):
     def output(self, texts):
         points = [labeled('', t, i + 1) for i, t in enumerate(texts)]

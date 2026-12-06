@@ -130,6 +130,10 @@ def has_loose_symbol(text):
     return bool(_LOOSE_SYMBOL.search(str(text)))
 
 
+# 한국어 문장은 조사나 어미로 시작하지 않는다. 이 말로 시작하는 줄은 쪽이나 줄이 바뀌며 앞 문장에서 떨어져 나온 뒷부분이다 (뒤에 띄어쓰기가 있어야 한다. "에너지는"은 해당하지 않는다)
+_KO_CONT_START = re.compile(r'(?:에도|에서도|에서는|에서|에는|에게는|에게|으로는|으로서|으로써|으로|로서|로써|로는|와의|과의|하여|하고|이며|이고|하며|라고|라는|이라는|으며|며)\s')
+
+
 def is_broken(part, after_formula, before_formula, is_title=False):
     """
     문장 조각인가. 소제목처럼 짧은 줄은 조각으로 보지 않는다.
@@ -141,6 +145,8 @@ def is_broken(part, after_formula, before_formula, is_title=False):
     english = bool(re.match(r'[A-Za-z]', part))
     terminated = bool(_TERMINATED.search(part))
     if english and part[0].islower() and (after_formula or _CONT_START.match(part)):
+        return True
+    if not english and _KO_CONT_START.match(part) and not is_title:
         return True
     if english and not terminated and _DANGLING_END.search(part):
         return True
@@ -1136,6 +1142,9 @@ def subset(sentences, indexes):
     return out
 
 
+_LIST_MARK = re.compile(r'\s*[①-⑳⑴-⒇❶-❿]\s*')
+
+
 def _quiz_from(source, answer):
     if not answer:
         return None, '빈 정답'
@@ -1154,7 +1163,9 @@ def _quiz_from(source, answer):
     problem = meaning.check_answer(source, at, answer)
     if problem:
         return None, problem
-    return {'text': source[:at] + '____' + source[at + len(answer):], 'answer': answer, 'sentence': source}, None
+    lead = _LIST_MARK.match(source)      # 원문 줄머리의 ③ 같은 번호는 문제 글에서 뺀다 (sentence는 원문 그대로 둔다)
+    cut = lead.end() if lead and lead.end() <= at else 0
+    return {'text': source[cut:at] + '____' + source[at + len(answer):], 'answer': answer, 'sentence': source}, None
 
 
 def check_quiz(sentences, item):
