@@ -285,38 +285,42 @@ def run_math(backend, sentences, formulas, subject, deadline=None):
 
 
 QUALITY_MIN_LEFT = 8       # 초. 남은 시간이 이보다 적으면 빈칸 검수를 하지 않는다
-QUALITY_MAX_SHARE = 0.5    # 검수가 뺄 수 있는 빈칸의 비율 상한. 검수가 지나치게 깐깐해도 문제가 바닥나지 않게
 
 
 def run_quality(backend, result, deadline=None):
     """
-    빈칸 문제를 같은 모델이 한 번 더 읽고, 정답이 하나로 정해지지 않거나 너무 일반적이거나 글에 그대로 드러나거나 끊긴 조각인 것을 뺀다.
-    개수를 늘리지 않고 질만 올리는 단계다. O/X는 맞고 틀림을 코드가 이미 확인하므로 여기서 다시 보지 않는다
-    (모델에게 맡기니 정답이 맞는 O/X까지 뺐다). 못 하면 이미 확인을 통과한 결과를 그대로 쓴다. (결과, 뺀 이유 목록)
+    빈칸과 O/X를 같은 모델이 한 번 더 읽고, 복습이 되지 않는 문제를 뺀다. 문제 수보다 질이 먼저라 지적된 것은 모두 뺀다.
+    빈칸: 정답이 하나로 정해지지 않거나 너무 일반적이거나 글에 그대로 드러나거나 끊긴 조각인 것.
+    O/X: 맞고 틀림은 코드가 이미 확인했으므로 묻지 않고(모델에게 맡기니 정답이 맞는 O/X까지 뺐다), 끊긴 조각·어색하게 바뀐 말·사소한 내용만 본다.
+    못 하면 이미 확인을 통과한 결과를 그대로 쓴다. (결과, 뺀 이유 목록)
     """
     quiz = list(result.get('quiz', []))
-    if not quiz:
+    judges = list(result.get('judges', []))
+    if not quiz and not judges:
         return result, []
     if deadline and time.monotonic() > deadline - QUALITY_MIN_LEFT:
         return result, []
     try:
-        flagged = _ask(backend, generator.build_quality_messages(quiz), providers.REVIEW_SCHEMA, generator.parse_review)
+        flagged = _ask(backend, generator.build_quality_messages(quiz, judges), providers.REVIEW_SCHEMA, generator.parse_review)
     except Exception as error:      # 원문은 로그에 남기지 않는다
-        log.error('빈칸 검수 실패: %s', type(error).__name__)
+        log.error('문제 검수 실패: %s', type(error).__name__)
         return result, []
     drop = {}
     for item in flagged.get('flagged') or []:
         key = str(item.get('id', '')).strip().upper() if isinstance(item, dict) else ''
-        if key[:1] == 'B' and key[1:].isdigit():
-            drop.setdefault(int(key[1:]), str(item.get('why', ''))[:80])
-    cap = int(len(quiz) * QUALITY_MAX_SHARE)
-    kept, reasons = [], []
-    for n, q in enumerate(quiz, 1):
-        if n in drop and len(reasons) < cap:
-            reasons.append(f'빈칸 검수에서 뺌: {drop[n]}')
-        else:
-            kept.append(q)
-    return dict(result, quiz=kept), reasons
+        if key[:1] in ('B', 'J') and key[1:].isdigit():
+            drop.setdefault((key[0], int(key[1:])), str(item.get('why', ''))[:80])
+    reasons = []
+
+    def keep(items, kind, name):
+        out = []
+        for n, q in enumerate(items, 1):
+            if (kind, n) in drop:
+                reasons.append(f'{name} 검수에서 뺌: {drop[(kind, n)]}')
+            else:
+                out.append(q)
+        return out
+    return dict(result, quiz=keep(quiz, 'B', '빈칸'), judges=keep(judges, 'J', 'O/X')), reasons
 
 
 ENRICH_MIN_SENTENCES = 6

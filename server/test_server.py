@@ -1906,15 +1906,15 @@ class QualityReviewTests(unittest.TestCase):
                 return reply
         return server_app.run_quality(Scripted(), self.result())
 
-    def test_flagged_blanks_are_removed_and_judges_are_left_alone(self):
-        out, reasons = self.run_with('{"flagged": [{"id": "B1", "why": "일반적인 말"}, {"id": "J2", "why": "O/X는 보지 않는다"}]}')
+    def test_flagged_blanks_and_judges_are_removed(self):
+        out, reasons = self.run_with('{"flagged": [{"id": "B1", "why": "일반적인 말"}, {"id": "J2", "why": "끊긴 조각"}]}')
         self.assertEqual([q['answer'] for q in out['quiz']], ['답1', '답2', '답3'])
-        self.assertEqual(len(out['judges']), 4)
-        self.assertEqual(len(reasons), 1)
+        self.assertEqual([j['text'] for j in out['judges']], ['진술 0입니다 정말로.', '진술 2입니다 정말로.', '진술 3입니다 정말로.'])
+        self.assertEqual(len(reasons), 2)
 
-    def test_review_cannot_remove_more_than_half(self):
+    def test_quality_comes_first_so_every_flagged_one_goes(self):
         out, _ = self.run_with('{"flagged": [{"id": "B1", "why": "a"}, {"id": "B2", "why": "b"}, {"id": "B3", "why": "c"}, {"id": "B4", "why": "d"}]}')
-        self.assertEqual(len(out['quiz']), 2)
+        self.assertEqual(len(out['quiz']), 0)
 
     def test_nothing_changes_when_the_review_cannot_run_or_returns_junk(self):
         for reply in (RuntimeError('x'), '죄송합니다', '{"flagged": [{"id": "Z9", "why": "?"}, "B1"]}'):
@@ -1922,8 +1922,8 @@ class QualityReviewTests(unittest.TestCase):
             self.assertEqual((len(out['judges']), len(out['quiz']), reasons), (4, 4, []))
 
     def test_review_prompt_lists_source_and_answer(self):
-        text = generator.build_quality_messages(self.result()['quiz'])[1]['content']
-        for part in ('B2. 문장 ____ 입니다 1', '정답: 답1', '근거 원문: 원문 3.'):
+        text = generator.build_quality_messages(self.result()['quiz'], self.result()['judges'])[1]['content']
+        for part in ('B2. 문장 ____ 입니다 1', '정답: 답1', '근거 원문: 원문 3.', 'J2. 진술 1입니다 정말로.', '정답: X'):
             self.assertIn(part, text)
 
     def test_composed_answer_ends_each_item_with_a_stop(self):

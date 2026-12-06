@@ -215,24 +215,36 @@ def build_review_messages(sentences, explains, essays):
     return [{'role': 'system', 'content': REVIEW_SYSTEM}, {'role': 'user', 'content': chr(10).join(lines)}]
 
 
-QUALITY_SYSTEM = """너는 시험 전에 빈칸 문제를 검수하는 교수다. 번호가 붙은 빈칸 문제(B1..)를 받는다. 문제마다 학생이 보지 않는 근거 원문 문장이 함께 있다.
-아래 경우에 문제로 본다.
+QUALITY_SYSTEM = """너는 시험 전에 복습 문제를 검수하는 교수다. 번호가 붙은 빈칸 문제(B1..)와 O/X 문제(J1..)를 받는다. 문제마다 학생이 보지 않는 근거 원문 문장이 함께 있다.
+문제 수가 줄어도 괜찮다. 시험 공부에 도움이 되지 않는 문제는 빼는 것이 낫다.
+빈칸 문제는 아래 경우에 지적한다.
 - 빈칸에 들어갈 말이 하나로 정해지지 않아 다른 말도 똑같이 맞다
 - 정답이 너무 일반적인 말이라(model, system, 방법 같은) 알아도 공부가 되지 않는다
 - 빈칸이 있는 글이 끊긴 조각이라 무엇을 묻는지 알 수 없다
 - 글만 읽어도 정답이 그대로 드러난다
-분명한 문제만 지적한다. 조금 아쉬운 정도는 지적하지 않는다. 가장 심한 것부터 id와 이유(한 줄)를 낸다. 모두 괜찮으면 빈 목록을 낸다.
+O/X 문제는 정답(O인지 X인지)이 맞는지는 이미 확인했으니 따지지 않는다. 아래 경우에만 지적한다.
+- 진술이 끊긴 조각이거나 앞뒤 글 없이는 무엇을 말하는지 알 수 없다(이것, 위 그림, 다음 같은 말에 기댄다)
+- 말이 어색하게 바뀌어 문장 모양만 보고도 틀린 진술인 줄 안다
+- 자료의 핵심과 상관없는 사소한 내용(예시 속 숫자, 날짜, 출처)을 묻는다
+가장 심한 것부터 id와 이유(한 줄)를 낸다. 모두 괜찮으면 빈 목록을 낸다.
 설명 없이 아래 모양의 JSON만 출력한다.
 {"flagged": [{"id": "B1", "why": "..."}]}"""
 
 
-def build_quality_messages(quiz):
+def build_quality_messages(quiz, judges=()):
     lines = ['<빈칸>']
     for i, q in enumerate(quiz, 1):
         lines.append(f'B{i}. {q["text"]}')
         lines.append(f'    정답: {q["answer"]}')
         lines.append(f'    근거 원문: {q["sentence"]}')
     lines.append('</빈칸>')
+    if judges:
+        lines.append('<OX>')
+        for i, j in enumerate(judges, 1):
+            lines.append(f'J{i}. {j["text"]}')
+            lines.append(f'    정답: {"O" if j["truth"] else "X"}')
+            lines.append(f'    근거 원문: {j["sentence"]}')
+        lines.append('</OX>')
     return [{'role': 'system', 'content': QUALITY_SYSTEM}, {'role': 'user', 'content': chr(10).join(lines)}]
 
 
