@@ -52,6 +52,8 @@ node --test test/course.test.mjs test/pdf.test.mjs test/usage.test.mjs test/back
 키가 하나도 없으면 AI를 부르지 않고 새 코스를 만들 수 없다. **전용 키에는 API 서비스에서 사용 한도를 걸어 둔다.** 이 횟수 제한은 서버 메모리에만 있어서 비용의 확실한 상한이 아니다.
 
 ### 화면만 Netlify에 올리기 (제출 양식의 "front는 Netlify, backend는 따로")
+현재 올려 둔 주소: https://recourse-review.netlify.app (서버는 https://recourse-app.vercel.app 으로 연결, 같은 화면을 Vercel에서도 열 수 있다)
+
 서버(FastAPI)는 Vercel에 두고 화면만 Netlify에서 보여 준다. 키는 서버에만 있고 화면에는 없다.
 ```powershell
 python tools/build_netlify.py
