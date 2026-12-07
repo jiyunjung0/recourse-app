@@ -95,7 +95,10 @@
     }
 
     // 결과: { data } 성공 / { stop: 안내 } 입력을 고쳐 다시 시도 / { reason } 브라우저의 규칙 방식으로 대체
-    function generate(payload, onStatus) {
+    // 요청이 서버에 닿기 전에 끊기면(휴대폰 앱 안 브라우저에서 드물게 생긴다, 2026-12-07 기록) 잠깐 뒤 한 번 더 보낸다.
+    // 시간 초과(abort)는 서버가 이미 만들고 있을 수 있어 다시 보내지 않는다.
+    var RETRY_WAIT = 1500;
+    function generate(payload, onStatus, retried) {
         var started = Date.now(), waiting = true;
         // 응답을 기다리는 동안에도 지난 시간을 보여 준다
         var ticker = setInterval(function () {
@@ -112,6 +115,12 @@
                 if (STOP[j.error]) return { stop: STOP[j.error], code: j.error };
                 return { reason: '서버에서 만들지 못했습니다' };
             });
+        }, function (error) {
+            stopTicker();
+            if (!retried && !(error && error.name === 'AbortError')) {
+                return wait(RETRY_WAIT).then(function () { return generate(payload, onStatus, true); });
+            }
+            return { reason: '서버의 응답을 받지 못했습니다' };
         }).catch(function () {
             return { reason: '서버의 응답을 받지 못했습니다' };
         }).finally(stopTicker);
