@@ -687,3 +687,49 @@ body.in-flow .screen-bar { padding-top: calc(8px + env(safe-area-inset-top)); }
 .q-answer { margin-top: 6px; }
 .q-ans { font-weight: 800; margin: 0 0 6px; }
 .q-items { margin: 4px 0 0; padding-left: 18px; font-size: 0.9rem; }
+
+/* 사용법 (처음 열 때 한 번, 오늘 화면의 '사용법 보기') */
+.empty .guide-open { margin-top: 6px; color: var(--sub); text-decoration: underline; text-underline-offset: 3px; }
+.guide { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgba(var(--ink-rgb), 0.42); }
+.guide-card { width: 100%; max-width: 400px; background: var(--card); border-radius: 26px; padding: 18px 20px 20px; box-shadow: var(--shadow-md); overflow: hidden; }
+.guide-top { display: flex; align-items: center; justify-content: space-between; }
+.guide-count { font-size: 0.8rem; font-weight: 700; color: var(--sub); }
+.guide-top .text-btn { color: var(--sub); }
+.guide-stage { min-height: 330px; touch-action: pan-y; }
+.guide-slide { padding-top: 6px; }
+.guide-slide.slide-next { animation: slide-next 0.32s cubic-bezier(0.22, 1, 0.36, 1); }
+.guide-slide.slide-prev { animation: slide-prev 0.32s cubic-bezier(0.22, 1, 0.36, 1); }
+.guide-title { margin-top: 18px; font-size: 1.22rem; font-weight: 800; letter-spacing: -0.03em; }
+.guide-text { margin-top: 8px; font-size: 0.92rem; line-height: 1.55; color: var(--sub); }
+.guide-dots { display: flex; justify-content: center; gap: 2px; margin: 14px 0 12px; }
+.guide-dot { width: 24px; height: 24px; border: 0; background: none; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.guide-dot::before { content: ''; width: 7px; height: 7px; border-radius: 999px; background: var(--pin); transition: width 0.2s; }
+.guide-dot.on::before { width: 20px; background: var(--ink); }
+.guide-nav { display: flex; gap: 8px; }
+.guide-nav .btn { flex: 1; min-width: 0; padding: 0 10px; }
+
+.guide-pic { height: 170px; border-radius: 20px; background: var(--soft); display: flex; align-items: center; justify-content: center; gap: 10px; padding: 16px; }
+.gp-card { background: var(--card); border-radius: 16px; box-shadow: var(--shadow-sm); padding: 14px 16px; width: 100%; max-width: 250px; }
+.gp-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.gp-row b { font-size: 1.02rem; font-weight: 800; }
+.gp-card small { display: block; margin-top: 6px; font-size: 0.8rem; font-weight: 600; color: var(--sub); }
+.gp-card p { margin-top: 8px; font-size: 0.9rem; font-weight: 700; line-height: 1.45; }
+.gp-chip { display: inline-block; font-size: 0.74rem; font-weight: 800; background: var(--pastel); color: var(--on); padding: 4px 10px; border-radius: 999px; }
+.gp-file { flex: none; background: var(--card); border: 1.5px solid var(--line); border-radius: 12px; padding: 12px 10px; font-size: 0.78rem; font-weight: 700; max-width: 92px; text-align: center; }
+.gp-arrow { font-size: 1.3rem; font-weight: 800; color: var(--sub); }
+.gp-tags { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.gp-tags .gp-chip { background: var(--card); border: 1.5px solid var(--line); text-align: center; }
+.gp-ox { display: flex; gap: 8px; margin-top: 10px; }
+.gp-ox span { flex: 1; height: 38px; border-radius: 11px; border: 1.5px solid var(--line); display: flex; align-items: center; justify-content: center; font-weight: 800; }
+.gp-ox .on { border-color: var(--ink); background: var(--accent-soft); }
+.gp-path { gap: 0; padding: 16px 8px; }
+.gp-stop { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.gp-stop + .gp-stop::before { content: ''; position: absolute; top: 14px; right: 50%; width: 100%; border-top: 2px dotted var(--pin); z-index: 0; }
+.gp-stop i { position: relative; z-index: 1; width: 28px; height: 28px; border-radius: 50%; background: var(--card); border: 2px solid var(--pin); display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 0.8rem; font-weight: 800; }
+.gp-stop.done i { background: var(--mid); border-color: var(--mid); color: #fff; }
+.gp-stop.now i { background: var(--ink); border-color: var(--ink); box-shadow: 0 0 0 4px var(--accent-soft); }
+.gp-stop.goal i { background: var(--ink); border-color: var(--ink); color: #f5c84c; }
+.gp-stop b { font-size: 0.76rem; font-weight: 800; }
+.gp-stop small { font-size: 0.68rem; font-weight: 600; color: var(--sub); }
+.gp-stop.now small { color: var(--ink); font-weight: 800; }
+@media (prefers-reduced-motion: reduce) { .guide-slide.slide-next, .guide-slide.slide-prev { animation: none; } }

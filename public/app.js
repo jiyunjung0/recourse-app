@@ -3651,6 +3651,106 @@
         render();
     });
 
+    // ---------- 사용법 ----------
+    // 처음 연 기기(저장된 과목이 없고 본 적 없음)에서 한 번 띄운다. 다음/이전 버튼, 점, 옆으로 밀기로 넘긴다
+    var GUIDE_SEEN = 'recourse_guide_seen';
+    var guideAt = 0;
+    function guidePic(kind) {
+        var pic = el('div', 'guide-pic gp-' + kind);
+        if (kind === 'course') {
+            var c = el('div', 'gp-card');
+            var head = el('div', 'gp-row');
+            head.appendChild(el('b', '', '미시경제학'));
+            head.appendChild(el('span', 'gp-chip', 'D-13'));
+            c.appendChild(head);
+            c.appendChild(el('small', '', '시험일 12/20 (일)'));
+            pic.appendChild(c);
+        } else if (kind === 'material') {
+            pic.appendChild(el('span', 'gp-file', '3주차 강의.pdf'));
+            pic.appendChild(el('span', 'gp-arrow', '→'));
+            var tags = el('div', 'gp-tags');
+            ['정리', 'O/X', '빈칸', '서술형'].forEach(function (t) { tags.appendChild(el('span', 'gp-chip', t)); });
+            pic.appendChild(tags);
+        } else if (kind === 'path') {
+            [['12/8', '1차', 'done'], ['12/11', '2차', 'now'], ['12/14', '3차', ''], ['12/17', '전체', ''], ['12/20', '시험', 'goal']].forEach(function (p) {
+                var stop = el('div', 'gp-stop ' + p[2]);
+                stop.appendChild(el('i', '', p[2] === 'done' ? '✓' : (p[2] === 'goal' ? '★' : '')));
+                stop.appendChild(el('b', '', p[0]));
+                stop.appendChild(el('small', '', p[2] === 'now' ? '오늘' : p[1]));
+                pic.appendChild(stop);
+            });
+        } else {
+            var q = el('div', 'gp-card');
+            q.appendChild(el('span', 'gp-chip', 'O/X'));
+            q.appendChild(el('p', '', '한계효용이 0이 될 때 총효용이 가장 커진다.'));
+            var ox = el('div', 'gp-ox');
+            ox.appendChild(el('span', 'on', 'O'));
+            ox.appendChild(el('span', '', 'X'));
+            q.appendChild(ox);
+            pic.appendChild(q);
+        }
+        return pic;
+    }
+    var GUIDE = [
+        { pic: 'course', title: '과목과 시험일을 정합니다', text: '\'과목 만들기\'를 누르고 과목 이름과 시험일을 넣습니다. 단원은 그 과목 안에 하나씩 넣습니다.' },
+        { pic: 'material', title: '공부한 단원 자료를 넣습니다', text: '강의 PDF를 불러오거나 글을 붙여넣으면 AI가 복습 정리와 O/X·빈칸·서술형 문제를 만듭니다. 만드는 데 잠깐 걸립니다.' },
+        { pic: 'path', title: '복습 날짜는 알아서 잡힙니다', text: '시험일까지 복습 날짜가 코스 지도로 나옵니다. 복습을 놓치면 \'남은 일정 다시 짜기\'로 다시 잡으면 됩니다.' },
+        { pic: 'quiz', title: '복습하는 날엔 문제부터 풉니다', text: '\'복습 시작\'을 누르면 문제를 먼저 풀고, 틀린 부분의 정리만 다시 봅니다. 틀린 문제는 다음 복습에 먼저 나옵니다.' }
+    ];
+    function closeGuide() {
+        $('guide').hidden = true;
+        try { localStorage.setItem(GUIDE_SEEN, '1'); } catch (err) { /* 저장이 막힌 브라우저면 다음에 또 뜬다 */ }
+    }
+    function showGuide(at, step) {
+        guideAt = Math.max(0, Math.min(GUIDE.length - 1, at));
+        var g = GUIDE[guideAt], last = guideAt === GUIDE.length - 1;
+        var slide = el('div', 'guide-slide' + (step ? (step > 0 ? ' slide-next' : ' slide-prev') : ''));
+        slide.appendChild(guidePic(g.pic));
+        var h = el('h2', 'guide-title', g.title); h.id = 'guideTitle';
+        slide.appendChild(h);
+        slide.appendChild(el('p', 'guide-text', g.text));
+        $('guideStage').textContent = '';
+        $('guideStage').appendChild(slide);
+        $('guideCount').textContent = (guideAt + 1) + ' / ' + GUIDE.length;
+        var dots = $('guideDots'); dots.textContent = '';
+        GUIDE.forEach(function (x, n) {
+            var d = button('guide-dot' + (n === guideAt ? ' on' : ''), '', function () { showGuide(n, n - guideAt); });
+            d.setAttribute('aria-label', (n + 1) + '번째 설명');
+            if (n === guideAt) d.setAttribute('aria-current', 'step');
+            dots.appendChild(d);
+        });
+        var nav = $('guideNav'); nav.textContent = '';
+        if (last) {
+            nav.appendChild(button('btn ghost', '샘플 풀어 보기', function () { closeGuide(); $('sampleBtn').click(); }));
+            nav.appendChild(button('btn', '과목 만들기', function () { closeGuide(); openNewCourse(); }));
+        } else {
+            var prev = button('btn ghost', '이전', function () { showGuide(guideAt - 1, -1); });
+            prev.disabled = guideAt === 0;
+            nav.appendChild(prev);
+            nav.appendChild(button('btn', '다음', function () { showGuide(guideAt + 1, 1); }));
+        }
+        $('guide').hidden = false;
+    }
+    $('guideSkip').addEventListener('click', closeGuide);
+    $('guideOpen').addEventListener('click', function () { showGuide(0, 0); });
+    document.addEventListener('keydown', function (ev) {
+        if ($('guide').hidden) return;
+        if (ev.key === 'Escape') closeGuide();
+        else if (ev.key === 'ArrowRight' && guideAt < GUIDE.length - 1) showGuide(guideAt + 1, 1);
+        else if (ev.key === 'ArrowLeft' && guideAt > 0) showGuide(guideAt - 1, -1);
+    });
+    (function () {
+        var x0 = null;
+        $('guideStage').addEventListener('touchstart', function (ev) { x0 = ev.touches[0].clientX; }, { passive: true });
+        $('guideStage').addEventListener('touchend', function (ev) {
+            if (x0 === null) return;
+            var dx = ev.changedTouches[0].clientX - x0;
+            x0 = null;
+            if (dx < -50 && guideAt < GUIDE.length - 1) showGuide(guideAt + 1, 1);
+            else if (dx > 50 && guideAt > 0) showGuide(guideAt - 1, -1);
+        });
+    })();
+
     // 카카오톡·인스타그램 안에서 열면 저장 공간이 따로라서, 코스를 만들기 전에 알린다
     (function () {
         var names = { instagram: '인스타그램', facebook: '페이스북', kakaotalk: '카카오톡', naver: '네이버 앱' };
@@ -3681,4 +3781,7 @@
     mergeLegacyParts();
     trimLegacyFinals();
     render();
+    var seen = '';
+    try { seen = localStorage.getItem(GUIDE_SEEN) || ''; } catch (err) { seen = '1'; }
+    if (!seen && !loadEntries().length && !S) showGuide(0, 0);
 })();

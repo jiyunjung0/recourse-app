@@ -92,6 +92,7 @@
                 <button type="button" class="btn ghost block" id="sampleBtn">샘플 단원으로 먼저 풀어 보기</button>
                 <p class="note sample-note">미시경제학·심리학개론 두 과목(6단원)으로 정리, 서술형과 모범 답안, O/X, 빈칸을 풀어 봅니다.</p>
                 <p class="note">가입 없이 이 기기에 저장됩니다.</p>
+                <button type="button" class="text-btn guide-open" id="guideOpen">사용법 보기</button>
             </div>
         </section>
 
@@ -336,6 +337,19 @@
             <span>과목 추가</span>
         </button>
     </nav>
+
+    <!-- 사용법: 처음 열 때 한 번 뜨고, 오늘 화면의 '사용법 보기'로 다시 연다 -->
+    <div class="guide" id="guide" role="dialog" aria-modal="true" aria-labelledby="guideTitle" hidden>
+        <div class="guide-card">
+            <div class="guide-top">
+                <span class="guide-count" id="guideCount"></span>
+                <button type="button" class="text-btn" id="guideSkip">건너뛰기</button>
+            </div>
+            <div class="guide-stage" id="guideStage"></div>
+            <div class="guide-dots" id="guideDots"></div>
+            <div class="guide-nav" id="guideNav"></div>
+        </div>
+    </div>
 
     <script src="config.js"></script>
     <script src="tex.js"></script>
