@@ -3697,7 +3697,10 @@
         { pic: 'path', title: '복습 날짜는 알아서 잡힙니다', text: '시험일까지 복습 날짜가 코스 지도로 나옵니다. 복습을 놓치면 \'남은 일정 다시 짜기\'로 다시 잡으면 됩니다.' },
         { pic: 'quiz', title: '복습하는 날엔 문제부터 풉니다', text: '\'복습 시작\'을 누르면 문제를 먼저 풀고, 틀린 부분의 정리만 다시 봅니다. 틀린 문제는 다음 복습에 먼저 나옵니다.' }
     ];
-    function closeGuide() {
+    // 시트 기록: 닫을 때 어떻게 닫았는지(건너뛰기·Esc·샘플·과목 만들기)와 몇 번째 장이었는지. 자동으로 뜰 때는 기록하지 않는다(링크 미리보기 접속이 섞이지 않게)
+    function closeGuide(how) {
+        if ($('guide').hidden) return;
+        ReadAd.track('guide_close', '', 'how=' + how + ';at=' + (guideAt + 1));
         $('guide').hidden = true;
         try { localStorage.setItem(GUIDE_SEEN, '1'); } catch (err) { /* 저장이 막힌 브라우저면 다음에 또 뜬다 */ }
     }
@@ -3721,8 +3724,8 @@
         });
         var nav = $('guideNav'); nav.textContent = '';
         if (last) {
-            nav.appendChild(button('btn ghost', '샘플 풀어 보기', function () { closeGuide(); $('sampleBtn').click(); }));
-            nav.appendChild(button('btn', '과목 만들기', function () { closeGuide(); openNewCourse(); }));
+            nav.appendChild(button('btn ghost', '샘플 풀어 보기', function () { closeGuide('sample'); $('sampleBtn').click(); }));
+            nav.appendChild(button('btn', '과목 만들기', function () { closeGuide('create'); openNewCourse(); }));
         } else {
             var prev = button('btn ghost', '이전', function () { showGuide(guideAt - 1, -1); });
             prev.disabled = guideAt === 0;
@@ -3731,11 +3734,11 @@
         }
         $('guide').hidden = false;
     }
-    $('guideSkip').addEventListener('click', closeGuide);
-    $('guideOpen').addEventListener('click', function () { showGuide(0, 0); });
+    $('guideSkip').addEventListener('click', function () { closeGuide('skip'); });
+    $('guideOpen').addEventListener('click', function () { ReadAd.track('guide_open', '', 'button'); showGuide(0, 0); });
     document.addEventListener('keydown', function (ev) {
         if ($('guide').hidden) return;
-        if (ev.key === 'Escape') closeGuide();
+        if (ev.key === 'Escape') closeGuide('esc');
         else if (ev.key === 'ArrowRight' && guideAt < GUIDE.length - 1) showGuide(guideAt + 1, 1);
         else if (ev.key === 'ArrowLeft' && guideAt > 0) showGuide(guideAt - 1, -1);
     });

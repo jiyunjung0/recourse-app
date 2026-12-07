@@ -120,3 +120,10 @@ test('사람 수 수식은 결과가 없을 때 0이 되는 모양이다', () =>
     assert.ok(formula.startsWith('=IFERROR(ROWS(UNIQUE(FILTER(') && formula.endsWith('0)'));
     assert.ok(!formula.includes('COUNTUNIQUE'));
 });
+
+test('사용법을 닫은 기록(guide_close)과 다시 연 기록(guide_open)도 받는다', () => {
+    const { ctx, rows } = load();
+    assert.equal(send(ctx, { ...GOOD, event: 'guide_close', token: '', detail: 'how=skip;at=2' }).ok, true);
+    assert.equal(send(ctx, { ...GOOD, event: 'guide_open', token: '', detail: 'button' }).ok, true);
+    assert.deepEqual(rows.map((r) => [r[3], r[5]]), [['guide_close', 'how=skip;at=2'], ['guide_open', 'button']]);
+});

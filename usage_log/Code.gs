@@ -12,7 +12,7 @@
  시트의 공개 범위: 제출 양식이 DB 주소를 공개하라고 하므로 "링크가 있는 모든 사용자 - 뷰어"로 둔다.
  이 시트에는 무작위 번호와 동작 이름만 있어서 개인 정보가 없다. 편집 권한은 주지 않는다.
 */
-var EVENTS = ['visit', 'sample_start', 'add_open', 'material_added', 'report_open', 'report_preview', 'report_done', 'more_made', 'reschedule', 'practice_done', 'share'];
+var EVENTS = ['visit', 'sample_start', 'add_open', 'material_added', 'report_open', 'report_preview', 'report_done', 'more_made', 'reschedule', 'practice_done', 'share', 'guide_open', 'guide_close'];
 var HEADER = ['time', 'user', 'session', 'event', 'course', 'detail', 'device'];
 
 // 시트 주소의 /d/ 와 /edit 사이의 긴 글자. 비워 두면 이 스크립트가 붙어 있는 시트를 쓴다.
