@@ -15,7 +15,7 @@
    1. `과목 만들기` → 과목명과 목표일(시험일)을 넣는다. 목표일을 고르면 복습 날짜가 바로 보인다.
    2. 이번에 공부한 단원의 PDF를 불러오거나 글을 붙여넣는다. 긴 자료는 자동으로 나눠서 만든다(한 번에 100,000자까지).
    3. `단원 만들기`를 누르면 30~60초 뒤 코스 지도, 복습 날짜, 만든 정리와 문제가 나온다.
-4. **복습하는 날:** 오늘 화면 맨 위의 `복습 시작` → 문제 10개(O/X·빈칸·서술형) → 틀린 부분의 정리만 다시 보기 → 틀린 문제 다시 풀기. 서술형은 답을 떠올리거나 적은 뒤 `채점 기준 보기`에서 내 답에 있는 항목에 표시한다.
+4. **복습하는 날:** 오늘 화면 맨 위의 `복습 시작` → (첫 회차는 정리를 먼저 훑어볼 수 있다) → 문제 10개(O/X·빈칸·서술형) → 틀린 부분의 정리만 다시 보기 → 틀린 문제 다시 풀기. 서술형은 답을 떠올리거나 적은 뒤 `채점 기준 보기`에서 내 답에 있는 항목에 표시한다.
 5. **그 밖의 기능**
    - 과목 화면의 `+ 단원 추가`로 다음 단원을 붙인다.
    - 단원을 누르면 `정리 보기`와 `문제 다시 보기`(정답과 근거 원문)가 있다.
@@ -29,20 +29,37 @@
 - 넣은 자료는 서버를 거쳐 AI(Claude)로 보내진다. 밖으로 보내면 안 되는 자료는 넣지 않는다.
 
 ## 2. 내 컴퓨터에서 실행하기
-필요: Python 3.11 이상. 웹 시험을 돌릴 때만 Node.js 18 이상. 아래 명령은 모두 이 폴더(`recourse_app`)에서 실행한다.
+필요: Python 3.11 또는 3.12(확인한 버전). 웹 시험을 돌릴 때만 Node.js 18 이상. 아래 명령은 모두 저장소를 받은 폴더에서 실행한다.
 
-1. 설치
+**Windows (PowerShell)**
+1. 받기와 설치
+```powershell
+git clone https://github.com/jiyunjung0/recourse-app.git
+```
+```powershell
+cd recourse-app
+```
 ```powershell
 pip install -r requirements.txt
 ```
-2. 환경변수를 넣고 서버를 켠다 (`키` 자리에 본인 Claude API 키)
+2. 환경변수를 넣고 서버를 켠다 (`키` 자리에 Claude API 키)
 ```powershell
 $env:OPEN_ACCESS = '1'; $env:ANTHROPIC_API_KEY = '키'; $env:CLAUDE_MODEL = 'claude-sonnet-5-5'
 ```
 ```powershell
 python -m uvicorn server.app:create_app_from_env --factory --port 8788
 ```
-3. 브라우저에서 http://localhost:8788 을 연다. 화면과 서버가 같은 주소에서 열린다.
+
+**macOS·Linux (터미널)**
+```bash
+git clone https://github.com/jiyunjung0/recourse-app.git && cd recourse-app
+python3 -m pip install -r requirements.txt
+export OPEN_ACCESS=1 ANTHROPIC_API_KEY='키' CLAUDE_MODEL=claude-sonnet-5-5
+python3 -m uvicorn server.app:create_app_from_env --factory --port 8788
+```
+
+3. 브라우저에서 http://localhost:8788 을 연다. 화면과 서버가 같은 주소에서 열린다. 1번 "바로 써 보기"와 똑같이 쓰면 된다.
+4. 잘 켜졌는지: http://localhost:8788/api/health 에서 `"backend":"ai"`가 나오면 AI가 연결된 것이다(키 없이 켜면 `"kiwi"`).
 
 - 키 없이 켜도 샘플 체험과 화면은 그대로 쓸 수 있다. 다만 새 자료로 정리와 문제는 만들지 않고 복습 일정만 잡는다(AI 없이 만든 낮은 품질의 문제는 내지 않기로 했다).
 - 이 컴퓨터(localhost)에서 연 접속은 이용 기록 시트에 남기지 않는다.
@@ -66,7 +83,7 @@ python -m unittest server.test_server
 ```powershell
 npm test
 ```
-2026-12-08 기준 서버 275개, 웹 161개 통과.
+2026-12-08 기준 서버 275개, 웹 161개 통과(GitHub에서 새로 받아 `requirements.txt`만 설치한 상태에서 확인). macOS·Linux는 `python` 대신 `python3`.
 
 ## 3. 구성
 ```
