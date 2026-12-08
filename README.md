@@ -31,6 +31,8 @@
 ## 2. 내 컴퓨터에서 실행하기
 필요: Python 3.11 또는 3.12(확인한 버전). 웹 시험을 돌릴 때만 Node.js 18 이상. 아래 명령은 모두 저장소를 받은 폴더에서 실행한다.
 
+Python이 없으면 https://www.python.org/downloads/ 에서 설치한다(Windows는 설치 첫 화면에서 `Add python.exe to PATH`를 체크). git이 없으면 GitHub 저장소 화면의 `Code → Download ZIP`으로 받아 압축을 풀고, 아래 `git clone` 줄 대신 그 폴더에서 PowerShell(또는 터미널)을 연다.
+
 **Windows (PowerShell)**
 1. 받기와 설치
 ```powershell
@@ -40,7 +42,7 @@ git clone https://github.com/jiyunjung0/recourse-app.git
 cd recourse-app
 ```
 ```powershell
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 2. 환경변수를 넣고 서버를 켠다 (`키` 자리에 Claude API 키)
 ```powershell
@@ -53,13 +55,15 @@ python -m uvicorn server.app:create_app_from_env --factory --port 8788
 **macOS·Linux (터미널)**
 ```bash
 git clone https://github.com/jiyunjung0/recourse-app.git && cd recourse-app
+python3 -m venv .venv && source .venv/bin/activate
 python3 -m pip install -r requirements.txt
 export OPEN_ACCESS=1 ANTHROPIC_API_KEY='키' CLAUDE_MODEL=claude-sonnet-5-5
 python3 -m uvicorn server.app:create_app_from_env --factory --port 8788
 ```
 
 3. 브라우저에서 http://localhost:8788 을 연다. 화면과 서버가 같은 주소에서 열린다. 1번 "바로 써 보기"와 똑같이 쓰면 된다.
-4. 잘 켜졌는지: http://localhost:8788/api/health 에서 `"backend":"ai"`가 나오면 AI가 연결된 것이다(키 없이 켜면 `"kiwi"`).
+4. 잘 켜졌는지: http://localhost:8788/api/health 에서 `"backend":"ai"`가 나오면 AI가 연결된 것이다(키 없이 켜면 `"kiwi"`). 단원을 만들었는데 "문제는 아직 만들지 못했지만 복습 일정은 먼저 잡았습니다"가 나오면 키가 틀린 것이다(서버 창에 `AuthenticationError`가 찍힌다).
+5. 끌 때는 서버 창에서 `Ctrl+C`. 다시 켤 때 새 창이면 2번 환경변수부터 다시 넣는다.
 
 - 키 없이 켜도 샘플 체험과 화면은 그대로 쓸 수 있다. 다만 새 자료로 정리와 문제는 만들지 않고 복습 일정만 잡는다(AI 없이 만든 낮은 품질의 문제는 내지 않기로 했다).
 - 이 컴퓨터(localhost)에서 연 접속은 이용 기록 시트에 남기지 않는다.
