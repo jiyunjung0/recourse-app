@@ -4,8 +4,8 @@
 
 | | 주소 |
 |---|---|
-| 서비스 (화면, Netlify) | https://recourse-review.netlify.app |
-| 서버 (FastAPI, Vercel) | https://recourse-app.vercel.app (같은 화면도 열린다. 상태 확인: `/api/health`) |
+| 서비스 (Vercel: 화면 + FastAPI 서버) | https://recourse-app.vercel.app (홍보 게시물에 건 주소. 상태 확인: `/api/health`) |
+| 같은 화면 (Netlify) | https://recourse-review.netlify.app (화면만 Netlify에 두고 위 Vercel 서버를 부른다) |
 | 이용 기록 (Google Sheets) | https://docs.google.com/spreadsheets/d/1tw862CgvsLN_NASdnmKxftPfzxA8FXnK3u8BcOVJhRQ/edit |
 
 ## 1. 바로 써 보기 (설치와 키가 필요 없다)
